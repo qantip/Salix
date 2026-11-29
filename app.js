@@ -616,7 +616,7 @@
   function startPractice(force = false) {
     const fresh = newIds(force);
     // Spot checks: a few letters that aren't due yet, mixed in to catch ones quietly forgotten.
-    const checks = shuffle(introduced().filter(id => progress[id].due > now())).slice(0, 3).map(id => ({ l: BY_ID[id], check: true }));
+    const checks = shuffle(introduced().filter(id => progress[id].due > now())).slice(0, 3).map(id => ({ l: BY_ID[id] }));
     const seq = shuffle(dueIds().slice(0, 15).map(id => ({ l: BY_ID[id] })).concat(checks));
     // Each new letter: an intro card, a question right after, then two more spread through the session.
     fresh.forEach((id, n) => {
@@ -631,17 +631,19 @@
     drawQuestion();
   }
 
-  // Practice answers update the letter's box: a first-try success moves it up (asked again later), a miss sends it back to box 1.
-  function recordPractice(q, ok) {
-    const id = q.l.id;
+  // Every answer (practice and tests) feeds one per-letter progress, used across the app.
+  // First-try success on a due letter moves it up; on a not-yet-due one it just confirms it.
+  // A letter never practised but answered right in a test starts at box 2. Any miss sends it back to box 1.
+  function recordAnswer(q, ok) {
+    const id = q.l.id, p = progress[id];
     const t = quiz.tries[id] || (quiz.tries[id] = { first: null, requeued: 0 });
     if (t.first === null && !q.fresh) {
       t.first = ok;
-      if (ok && !q.check) { const box = Math.min(5, progress[id].box + 1); progress[id] = { box, due: now() + INTERVALS[box] }; }
+      if (ok && (!p || p.due <= now())) { const box = p ? Math.min(5, p.box + 1) : 2; progress[id] = { box, due: now() + INTERVALS[box] }; }
     }
     if (!ok) {
       progress[id] = { box: 1, due: now() };
-      if (t.requeued < 2) { t.requeued++; quiz.qs.splice(Math.min(quiz.qs.length, quiz.i + 3), 0, { l: q.l, fresh: true }); }
+      if (quiz.practice && t.requeued < 2) { t.requeued++; quiz.qs.splice(Math.min(quiz.qs.length, quiz.i + 3), 0, { l: q.l, fresh: true }); }
     }
     saveProgress();
   }
@@ -659,7 +661,7 @@
       <div class="page-head">
         <h1>Practice</h1>
         <p>Short daily sessions. New letters arrive ${settings.newLimit} at a time, only once the previous ones stick.
-        Letters you know come back less and less often; mistakes come back right away.</p>
+        Letters you know come back less and less often; mistakes come back right away. Test answers count too.</p>
       </div>
       <div class="tiles">
         ${STAGES.map((s, k) => `<div class="tile tile--${s.key}"><span>${s.label}</span><b>${counts[k]}</b></div>`).join('')}
@@ -739,7 +741,7 @@
     const p = pool();
     if (!p.length) return emptyPool(MODES[mode].title);
     quiz = {
-      mode, i: 0, correct: 0, wrong: 0, misses: {}, mistakes: [], start: Date.now(),
+      mode, i: 0, correct: 0, wrong: 0, misses: {}, mistakes: [], start: Date.now(), tries: {},
       qs: buildQuestions(mode, settings.count, p),
     };
     drawQuestion();
@@ -804,7 +806,7 @@
       quiz.misses[q.l.id] = (quiz.misses[q.l.id] || 0) + 1;
       quiz.mistakes.push(q.l.id);
     }
-    if (quiz.practice) recordPractice(q, ok);
+    recordAnswer(q, ok);
 
     $$('.option').forEach((b, j) => {
       b.disabled = true;
