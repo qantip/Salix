@@ -615,7 +615,9 @@
 
   function startPractice(force = false) {
     const fresh = newIds(force);
-    const seq = shuffle(dueIds().slice(0, 15)).map(id => ({ l: BY_ID[id] }));
+    // Spot checks: a few letters that aren't due yet, mixed in to catch ones quietly forgotten.
+    const checks = shuffle(introduced().filter(id => progress[id].due > now())).slice(0, 3).map(id => ({ l: BY_ID[id], check: true }));
+    const seq = shuffle(dueIds().slice(0, 15).map(id => ({ l: BY_ID[id] })).concat(checks));
     // Each new letter: an intro card, a question right after, then two more spread through the session.
     fresh.forEach((id, n) => {
       const at = Math.min(seq.length, n * 3);
@@ -635,7 +637,7 @@
     const t = quiz.tries[id] || (quiz.tries[id] = { first: null, requeued: 0 });
     if (t.first === null && !q.fresh) {
       t.first = ok;
-      if (ok) { const box = Math.min(5, progress[id].box + 1); progress[id] = { box, due: now() + INTERVALS[box] }; }
+      if (ok && !q.check) { const box = Math.min(5, progress[id].box + 1); progress[id] = { box, due: now() + INTERVALS[box] }; }
     }
     if (!ok) {
       progress[id] = { box: 1, due: now() };
