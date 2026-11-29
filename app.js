@@ -85,16 +85,24 @@
     'b', 'd', 'l', 'p', 'z', 'g-ru', 'h-uk', 'i-ru', 'y-uk', 'i-uk', 'j', 'f',
     'ja', 'ju', 'je', 'ji', 'jo', 'zh', 'c', 'cz', 'sz', 'szcz', 'y-ru', 'e-ru', 'soft', 'hard', 'g-uk',
   ];
-  // Leitner boxes: after a correct answer a letter waits this long before it is asked again.
+  // Each practised letter has a score 0..100 (progress[id].s). Right answers add less the higher it is,
+  // wrong ones remove a share of it, so a lapse at 100 costs far more than a miss on a new letter.
   const DAY = 864e5;
-  const INTERVALS = [0, 0, DAY, 3 * DAY, 7 * DAY, 21 * DAY];
+  const gain = s => 1.5 + (100 - s) * 0.1;
+  const loss = s => s * 0.4;
+  // Time until the letter is asked again grows with the score (0 below 15, 21 days at 100).
+  const intervalOf = s => (s < 15 ? 0 : 21 * DAY * (s / 100) ** 2);
+  const bump = (p, ok) => {
+    const s = Math.max(0, Math.min(100, ok ? (p ? p.s : 0) + gain(p ? p.s : 0) : (p ? p.s : 0) - loss(p ? p.s : 0)));
+    return { s, due: ok ? now() + intervalOf(s) : now() };
+  };
   const STAGES = [
     { key: 'new', label: 'Not started' },
     { key: 'learning', label: 'Learning' },
     { key: 'familiar', label: 'Familiar' },
     { key: 'known', label: 'Known' },
   ];
-  const stageOf = p => (!p ? 0 : p.box <= 1 ? 1 : p.box <= 3 ? 2 : 3);
+  const stageOf = p => (!p ? 0 : p.s < 40 ? 1 : p.s < 90 ? 2 : 3);
 
   // Reading practice. Stress is marked with U+0301 (as in learner dictionaries); "=" separates the Czech meaning.
   const WORDS = {
@@ -181,23 +189,27 @@
   const DEFAULTS = {
     count: 20, optionCount: 4, letterCase: 'upper', autoNext: true, guides: true,
     font: 'sans', theme: 'system', learnShuffle: false, revealDelay: 0,
-    sharedVoice: 'ru', soundLearn: false, soundQuiz: false, newLimit: 3,
+    sharedVoice: 'ru', soundLearn: false, soundQuiz: false, newLimit: 3, practiceLength: 0,
     selected: LETTERS.map(l => l.id),
     direction: 'both', answerType: 'choice', signStyle: 'apos',
   };
   const NEW_LIMITS = [1, 2, 3, 4, 5];
+  const PRACTICE_LENGTHS = [0, 10, 20, 30, 50]; // 0 = endless
   const settings = Object.assign({}, DEFAULTS, load('settings', {}));
   settings.selected = settings.selected.filter(id => BY_ID[id]);
   if (!FONTS[settings.font]) settings.font = DEFAULTS.font;
   if (!OPTION_COUNTS.includes(settings.optionCount)) settings.optionCount = DEFAULTS.optionCount;
   if (!REVEAL_DELAYS.includes(settings.revealDelay)) settings.revealDelay = DEFAULTS.revealDelay;
   if (!NEW_LIMITS.includes(settings.newLimit)) settings.newLimit = DEFAULTS.newLimit;
+  if (!PRACTICE_LENGTHS.includes(settings.practiceLength)) settings.practiceLength = DEFAULTS.practiceLength;
   if (!['cyr', 'lat', 'both'].includes(settings.direction)) settings.direction = DEFAULTS.direction;
   // Question directions allowed by the Direction setting.
   const modes = () => (settings.direction === 'both' ? ['cyr', 'lat'] : [settings.direction]);
   let history = load('history', []);
-  // Practice progress per letter: { id: { box: 1..5, due: ms } }. Missing = not introduced yet.
+  // Practice progress per letter: { id: { s: 0..100, due: ms } }. Missing = not introduced yet.
   let progress = load('progress', {});
+  // Migrate the old Leitner boxes (1..5) to scores.
+  Object.values(progress).forEach(p => { if (p.s === undefined) { p.s = [0, 5, 45, 65, 80, 95][p.box] || 0; delete p.box; } });
 
   const saveSettings = () => save('settings', settings);
   const applyTheme = () => {
@@ -624,8 +636,8 @@
   const scope = () => ORDER.filter(id => settings.selected.includes(id));
   const introduced = () => scope().filter(id => progress[id]);
   const dueIds = () => introduced().filter(id => progress[id].due <= now())
-    .sort((a, b) => progress[a].box - progress[b].box || progress[a].due - progress[b].due);
-  const learningCount = () => introduced().filter(id => progress[id].box <= 1).length;
+    .sort((a, b) => progress[a].s - progress[b].s || progress[a].due - progress[b].due);
+  const learningCount = () => introduced().filter(id => stageOf(progress[id]) === 1).length;
   const newIds = (force = false) => {
     const room = force ? settings.newLimit : settings.newLimit - learningCount();
     return room > 0 ? scope().filter(id => !progress[id]).slice(0, room) : [];
@@ -637,6 +649,8 @@
     // Spot checks: a few letters that aren't due yet, mixed in to catch ones quietly forgotten.
     const checks = shuffle(introduced().filter(id => progress[id].due > now())).slice(0, 3).map(id => ({ l: BY_ID[id] }));
     const seq = shuffle(dueIds().slice(0, 15).map(id => ({ l: BY_ID[id] })).concat(checks));
+    // Fixed length: trim reviews, never the new letters' cards.
+    if (settings.practiceLength) seq.length = Math.min(seq.length, Math.max(0, settings.practiceLength - fresh.length * 4));
     // Each new letter: an intro card, a question right after, then two more spread through the session.
     fresh.forEach((id, n) => {
       const at = Math.min(seq.length, n * 3);
@@ -650,20 +664,26 @@
     drawQuestion();
   }
 
-  // Every answer (practice and tests) feeds one per-letter progress, used across the app.
-  // First-try success on a due letter moves it up; on a not-yet-due one it just confirms it.
-  // A letter never practised but answered right in a test starts at box 2. Any miss sends it back to box 1.
+  // More questions for an endless (or not yet full-length) session: due letters first, else the weakest,
+  // never the letter just asked.
+  function extendPractice() {
+    const last = quiz.qs[quiz.qs.length - 1].l.id;
+    const room = settings.practiceLength ? settings.practiceLength - quiz.qs.length : 10;
+    const ids = dueIds().filter(id => id !== last);
+    const rest = introduced().filter(id => id !== last && !ids.includes(id)).sort((a, b) => progress[a].s - progress[b].s);
+    const add = shuffle(ids.concat(rest).slice(0, Math.min(10, room)));
+    quiz.qs.push(...add.map(id => ({ l: BY_ID[id] })));
+    return add.length > 0;
+  }
+
+  // Every answer (practice and tests) feeds one per-letter score, used across the app.
+  // Right adds a shrinking amount, wrong removes a share of the score (see gain/loss).
   function recordAnswer(q, ok) {
-    const id = q.l.id, p = progress[id];
+    const id = q.l.id;
     const t = quiz.tries[id] || (quiz.tries[id] = { first: null, requeued: 0 });
-    if (t.first === null && !q.fresh) {
-      t.first = ok;
-      if (ok && (!p || p.due <= now())) { const box = p ? Math.min(5, p.box + 1) : 2; progress[id] = { box, due: now() + INTERVALS[box] }; }
-    }
-    if (!ok) {
-      progress[id] = { box: 1, due: now() };
-      if (quiz.practice && t.requeued < 2) { t.requeued++; quiz.qs.splice(Math.min(quiz.qs.length, quiz.i + 3), 0, { l: q.l, fresh: true }); }
-    }
+    if (t.first === null && !q.fresh) t.first = ok;
+    progress[id] = bump(progress[id], ok);
+    if (!ok && quiz.practice && t.requeued < 2) { t.requeued++; quiz.qs.splice(Math.min(quiz.qs.length, quiz.i + 3), 0, { l: q.l, fresh: true }); }
     saveProgress();
   }
 
@@ -700,7 +720,7 @@
         <div class="lgrid">
           ${ids.map(id => {
             const l = BY_ID[id], st = STAGES[stageOf(progress[id])];
-            return `<div class="lgrid__item lgrid__item--${st.key}" title="${l.lat} · ${st.label}">
+            return `<div class="lgrid__item lgrid__item--${st.key}" title="${l.lat} · ${st.label}${progress[id] ? ` · ${Math.round(progress[id].s)}%` : ''}">
               <span ${fontStyle(glyphFont())}>${l.up}${l.lo}</span>
               <small>${progress[id] ? l.lat : '·'}</small>
             </div>`;
@@ -716,7 +736,7 @@
   function drawIntro(q) {
     const l = q.l;
     q.done = true;
-    if (!progress[l.id]) { progress[l.id] = { box: 1, due: now() }; saveProgress(); }
+    if (!progress[l.id]) { progress[l.id] = { s: 0, due: now() }; saveProgress(); }
     const latPair = capFirst(l.lat) === l.lat ? l.lat : `${capFirst(l.lat)} ${l.lat}`;
     main.innerHTML = `
       <div class="quiz">
@@ -739,6 +759,7 @@
 
   const quizHead = () => {
     const n = quiz.qs.length;
+    const endless = quiz.practice && !settings.practiceLength;
     return `
       <div class="quiz__top">
         ${quiz.practice ? '<h1>Practice</h1>' : modes().length === 1 ? `<h1>${MODES[quiz.mode].title}</h1>` : `
@@ -751,8 +772,8 @@
         </div>
       </div>
       <div class="progress">
-        <div class="progress__head"><span>${quiz.practice ? 'Step' : 'Question'} ${quiz.i + 1} of ${n}</span><span>${Math.round(quiz.i / n * 100)}%</span></div>
-        <div class="progress__track"><div class="progress__bar" style="width:${quiz.i / n * 100}%"></div></div>
+        <div class="progress__head"><span>${quiz.practice ? 'Step' : 'Question'} ${quiz.i + 1}${endless ? '' : ` of ${n}`}</span><span>${endless ? '∞' : `${Math.round(quiz.i / n * 100)}%`}</span></div>
+        <div class="progress__track"><div class="progress__bar" style="width:${endless ? 100 : quiz.i / n * 100}%"></div></div>
       </div>`;
   };
 
@@ -826,7 +847,12 @@
     const restart = $('[data-act=restart]');
     if (restart) restart.onclick = () => startQuiz(quiz.mode);
     const end = $('[data-act=end]');
-    if (end) end.onclick = route; // the hash is already #/practice, so a link would not navigate
+    // Ending after some answers shows the summary; the hash is already #/practice, so a link would not navigate.
+    if (end) end.onclick = () => {
+      if (!quiz.correct && !quiz.wrong) return route();
+      quiz.qs.length = quiz.i + (quiz.qs[quiz.i].done ? 1 : 0);
+      finishQuiz();
+    };
     $('[data-act=next]').onclick = nextQuestion;
     redrawAll();
   }
@@ -878,7 +904,7 @@
     clearTimeout(autoTimer);
     if (!quiz || !quiz.qs[quiz.i].done) return;
     quiz.i++;
-    if (quiz.i >= quiz.qs.length) finishQuiz();
+    if (quiz.i >= quiz.qs.length && !(quiz.practice && (!settings.practiceLength || quiz.qs.length < settings.practiceLength) && extendPractice())) finishQuiz();
     else drawQuestion();
   }
 
@@ -1166,7 +1192,10 @@
             <p class="helper">New letters are only added while fewer than this many are still being learned.</p>
           </div>
           <div class="field">
-            <span class="label">Progress</span>
+            <span class="label">Session length (steps)</span>
+            ${switcher('practiceLength', PRACTICE_LENGTHS.map(n => [n, n ? String(n) : '∞']))}
+            <p class="helper">∞ keeps going until you press End session.</p>
+            <span class="label" style="margin-top:24px">Progress</span>
             <button class="btn btn--danger-tertiary" data-act="reset-progress" ${Object.keys(progress).length ? '' : 'disabled'}>Reset practice progress</button>
           </div>
         </div>
