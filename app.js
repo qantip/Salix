@@ -61,9 +61,20 @@
   };
   const LANG_LABEL = { ru: 'RU', uk: 'UA' };
   const HINTS = { 'ʹ': 'soft sign', 'ʺ': 'hard sign' };
+  // How soft/hard signs are typed in typed-answer mode (ʹ ʺ themselves are always accepted too).
+  const SIGN_STYLES = { apos: { 'ʹ': "'", 'ʺ': '"' }, word: { 'ʹ': 'soft', 'ʺ': 'hard' } };
+  const normInput = s => s.trim().normalize('NFC').toLowerCase()
+    .replace(/[’‘`´]/g, "'").replace(/[“”„]/g, '"').replace("''", '"');
+  // Typed answer check: Latin is matched case-insensitively against every valid reading; é is accepted for è.
+  function typedOk(q, raw) {
+    const s = normInput(raw);
+    if (q.mode === 'lat') return q.valid.has(s.toUpperCase());
+    const signs = SIGN_STYLES[settings.signStyle] || SIGN_STYLES.apos;
+    return [...q.valid].some(v => s === v || s === signs[v] || (v === 'è' && s === 'é'));
+  }
   const MODES = {
-    cyr: { title: 'Cyrillic → Latin', prompt: 'Pick the matching Latin letter' },
-    lat: { title: 'Latin → Cyrillic', prompt: 'Pick the matching Cyrillic letter' },
+    cyr: { title: 'Cyrillic → Latin', prompt: 'the matching Latin letter' },
+    lat: { title: 'Latin → Cyrillic', prompt: 'the matching Cyrillic letter' },
     practice: { title: 'Practice' },
   };
 
@@ -172,6 +183,7 @@
     font: 'sans', theme: 'system', learnShuffle: false, revealDelay: 0,
     sharedVoice: 'ru', soundLearn: false, soundQuiz: false, newLimit: 3,
     selected: LETTERS.map(l => l.id),
+    direction: 'both', answerType: 'choice', signStyle: 'apos',
   };
   const NEW_LIMITS = [1, 2, 3, 4, 5];
   const settings = Object.assign({}, DEFAULTS, load('settings', {}));
@@ -180,6 +192,9 @@
   if (!OPTION_COUNTS.includes(settings.optionCount)) settings.optionCount = DEFAULTS.optionCount;
   if (!REVEAL_DELAYS.includes(settings.revealDelay)) settings.revealDelay = DEFAULTS.revealDelay;
   if (!NEW_LIMITS.includes(settings.newLimit)) settings.newLimit = DEFAULTS.newLimit;
+  if (!['cyr', 'lat', 'both'].includes(settings.direction)) settings.direction = DEFAULTS.direction;
+  // Question directions allowed by the Direction setting.
+  const modes = () => (settings.direction === 'both' ? ['cyr', 'lat'] : [settings.direction]);
   let history = load('history', []);
   // Practice progress per letter: { id: { box: 1..5, due: ms } }. Missing = not introduced yet.
   let progress = load('progress', {});
@@ -392,6 +407,15 @@
     const delay = settings.revealDelay;
     clearTimeout(learn.timer);
     learn.hidden = delay > 0;
+    const cyrSide = `
+          <div class="stage__corner"><span class="stage__label">Cyrillic</span>${soundBtn(l, 'icon-btn--sm stage__sound')}</div>
+          <canvas data-glyph="${l.up} ${l.lo}" role="img" aria-label="Cyrillic ${l.up} ${l.lo}"></canvas>`;
+    const latSide = `
+          <div class="stage__corner"><span class="stage__label">Latin (Czech)</span></div>
+          <canvas data-glyph="${latPair}" data-font="lat" ${HINTS[l.lat] ? `data-caption="1"` : ''} role="img" aria-label="Latin ${latPair}"></canvas>
+          ${HINTS[l.lat] ? `<div class="stage__caption">${HINTS[l.lat]}</div>` : ''}`;
+    // Direction "Latin → Cyrillic" shows the Latin side first and reveals the Cyrillic one.
+    const [shown, answerSide] = settings.direction === 'lat' ? [latSide, cyrSide] : [cyrSide, latSide];
     main.innerHTML = `
       <div class="page-head">
         <h1>Learn</h1>
@@ -402,15 +426,10 @@
         ${langTags(l)}
       </div>
       <div class="learn__pair">
-        <div class="stage">
-          <div class="stage__corner"><span class="stage__label">Cyrillic</span>${soundBtn(l, 'icon-btn--sm stage__sound')}</div>
-          <canvas data-glyph="${l.up} ${l.lo}" role="img" aria-label="Cyrillic ${l.up} ${l.lo}"></canvas>
+        <div class="stage">${shown}
         </div>
         <div class="learn__arrow">${I.right}</div>
-        <div class="stage stage--reveal ${learn.hidden ? 'is-hidden' : ''}" data-reveal>
-          <div class="stage__corner"><span class="stage__label">Latin (Czech)</span></div>
-          <canvas data-glyph="${latPair}" data-font="lat" ${HINTS[l.lat] ? `data-caption="1"` : ''} role="img" aria-label="Latin ${latPair}"></canvas>
-          ${HINTS[l.lat] ? `<div class="stage__caption">${HINTS[l.lat]}</div>` : ''}
+        <div class="stage stage--reveal ${learn.hidden ? 'is-hidden' : ''}" data-reveal>${answerSide}
           ${learn.hidden ? `
             <div class="reveal">
               <div class="reveal__track"><div class="reveal__bar" style="animation-duration:${delay}s"></div></div>
@@ -597,7 +616,7 @@
     const options = shuffle([keyOf(l), ...wrong]).map(k => ({
       key: k, label: label(k), hint: mode === 'cyr' ? HINTS[k] || '' : '',
     }));
-    return { l, up, mode, options, answer: keyOf(l), prompt: mode === 'cyr' ? cyrOf(l, up) : latOf(l, up) };
+    return { l, up, mode, options, valid, answer: keyOf(l), prompt: mode === 'cyr' ? cyrOf(l, up) : latOf(l, up) };
   }
 
   // ---------- Practice (spaced repetition, a few new letters at a time) ----------
@@ -722,9 +741,9 @@
     const n = quiz.qs.length;
     return `
       <div class="quiz__top">
-        ${quiz.practice ? '<h1>Practice</h1>' : `
+        ${quiz.practice ? '<h1>Practice</h1>' : modes().length === 1 ? `<h1>${MODES[quiz.mode].title}</h1>` : `
           <div class="switcher" role="tablist">
-            ${['cyr', 'lat'].map(m => `<a class="switcher__btn ${quiz.mode === m ? 'is-selected' : ''}" href="#/quiz-${m}">${MODES[m].title}</a>`).join('')}
+            ${modes().map(m => `<a class="switcher__btn ${quiz.mode === m ? 'is-selected' : ''}" href="#/quiz-${m}">${MODES[m].title}</a>`).join('')}
           </div>`}
         <div class="score" aria-live="polite">
           <div class="score__item score__item--ok"><span>Correct</span><b data-score="ok">${quiz.correct}</b></div>
@@ -738,6 +757,7 @@
   };
 
   function startQuiz(mode) {
+    if (!modes().includes(mode)) mode = modes()[0];
     const p = pool();
     if (!p.length) return emptyPool(MODES[mode].title);
     quiz = {
@@ -751,9 +771,9 @@
     const q = quiz.qs[quiz.i];
     if (q.intro) return drawIntro(q);
     if (!q.options) {
-      // Practice builds questions lazily (re-queued letters are added mid-session); mostly Cyrillic → Latin.
+      // Practice builds questions lazily (re-queued letters are added mid-session); with both directions, mostly Cyrillic → Latin.
       const up = settings.letterCase === 'upper' || (settings.letterCase === 'mixed' && Math.random() < 0.5);
-      Object.assign(q, makeQuestion(Math.random() < 0.75 ? 'cyr' : 'lat', q.l, up, introduced().map(id => BY_ID[id])));
+      Object.assign(q, makeQuestion(settings.direction === 'both' ? (Math.random() < 0.75 ? 'cyr' : 'lat') : settings.direction, q.l, up, introduced().map(id => BY_ID[id])));
     }
     const n = quiz.qs.length;
     const mode = MODES[q.mode];
@@ -761,6 +781,8 @@
     const optFont = q.mode === 'lat' ? fontStyle(glyphFont()) : '';
     const nOpt = q.options.length;
     const keyLabel = k => (k === 9 ? 0 : k + 1);
+    q.typed = settings.answerType === 'type';
+    const signs = SIGN_STYLES[settings.signStyle] || SIGN_STYLES.apos;
     main.innerHTML = `
       <div class="quiz">
         ${quizHead()}
@@ -769,7 +791,16 @@
           <canvas data-glyph="${q.prompt}" ${q.mode === 'lat' ? 'data-font="lat"' : ''} ${hint ? 'data-caption="1"' : ''} role="img" aria-label="${q.prompt}"></canvas>
           ${hint ? `<div class="stage__caption">${hint}</div>` : ''}
         </div>
-        <p class="quiz__prompt">${mode.prompt}</p>
+        <p class="quiz__prompt">${q.typed ? 'Type' : 'Pick'} ${mode.prompt}</p>
+        ${q.typed ? `
+        <form class="typein" data-typein>
+          <input class="typein__input" ${optFont} lang="${q.mode === 'lat' ? q.l.langs[0] : 'cs'}" aria-label="Your answer"
+            autocomplete="off" autocapitalize="off" autocorrect="off" spellcheck="false" enterkeyhint="done">
+          <span class="option__icon"></span>
+          <button class="btn btn--primary" type="submit">Check</button>
+        </form>
+        <p class="helper typein__help">${q.mode === 'lat' ? 'Type in Cyrillic (needs a Russian or Ukrainian keyboard).'
+          : `Soft sign ь = <b>${signs['ʹ']}</b>, hard sign ъ = <b>${signs['ʺ']}</b>. Use Czech letters ž č š, and è (or é) for э.`}</p>` : `
         <div class="options options--${nOpt}">
           ${q.options.map((o, k) => `
             <button class="option" data-k="${k}">
@@ -778,15 +809,20 @@
               ${o.hint ? `<span class="option__hint">${o.hint}</span>` : ''}
               <span class="option__icon"></span>
             </button>`).join('')}
-        </div>
+        </div>`}
         <div class="feedback" aria-live="polite"></div>
         <div class="quiz__actions">
           ${quiz.practice ? '<button class="btn btn--ghost" data-act="end">End session</button>' : `<button class="btn btn--ghost" data-act="restart">Restart test ${I.restart}</button>`}
-          <span class="kbd-hint"><kbd>1</kbd>–<kbd>${keyLabel(nOpt - 1)}</kbd> to answer, <kbd>Enter</kbd> to continue</span>
+          <span class="kbd-hint">${q.typed ? '' : `<kbd>1</kbd>–<kbd>${keyLabel(nOpt - 1)}</kbd> to answer, `}<kbd>Enter</kbd> to continue</span>
           <button class="btn btn--primary" data-act="next" hidden>${quiz.i + 1 === n ? 'See results' : 'Next question'} ${I.right}</button>
         </div>
       </div>`;
     $$('.option').forEach(b => (b.onclick = () => answer(+b.dataset.k)));
+    const form = $('[data-typein]');
+    if (form) {
+      form.onsubmit = e => { e.preventDefault(); if (form.elements[0].value.trim()) answer(form.elements[0].value); };
+      form.elements[0].focus();
+    }
     const restart = $('[data-act=restart]');
     if (restart) restart.onclick = () => startQuiz(quiz.mode);
     const end = $('[data-act=end]');
@@ -795,11 +831,12 @@
     redrawAll();
   }
 
+  // k: index of the picked option, or the typed text.
   function answer(k) {
     const q = quiz.qs[quiz.i];
     if (q.done) return;
     q.done = true;
-    const ok = q.options[k].key === q.answer;
+    const ok = typeof k === 'string' ? typedOk(q, k) : q.options[k].key === q.answer;
     if (ok) quiz.correct++;
     else {
       quiz.wrong++;
@@ -815,6 +852,12 @@
       else if (j === k) { b.classList.add('is-wrong'); $('.option__icon', b).innerHTML = I.errorFilled; }
       else b.classList.add('is-dim');
     });
+    const form = $('[data-typein]');
+    if (form) {
+      $$('input, button', form).forEach(x => (x.disabled = true));
+      form.classList.add(ok ? 'is-correct' : 'is-wrong');
+      $('.option__icon', form).innerHTML = ok ? I.checkFilled : I.errorFilled;
+    }
     $('[data-score=ok]').textContent = quiz.correct;
     $('[data-score=bad]').textContent = quiz.wrong;
 
@@ -1074,6 +1117,24 @@
       <div class="page-head"><h1>Settings</h1><p>Changes are saved automatically in this browser.</p></div>
 
       <section class="section" style="margin-top:0">
+        <h2>Questions</h2>
+        <div class="form-row">
+          <div class="field">
+            <span class="label">Direction in Learn, Practice and Test</span>
+            ${switcher('direction', [['cyr', 'Cyrillic → Latin'], ['lat', 'Latin → Cyrillic'], ['both', 'Both']])}
+            <p class="helper">Cyrillic → Latin: you see a Cyrillic letter and answer with its Latin counterpart.</p>
+          </div>
+          <div class="field">
+            <span class="label">Answer by</span>
+            ${switcher('answerType', [['choice', 'Picking an option'], ['type', 'Typing']])}
+            <span class="label" style="margin-top:24px">Type soft ь and hard ъ signs as</span>
+            ${switcher('signStyle', [['apos', `' and "`], ['word', 'soft and hard']])}
+            <p class="helper">Used when typing Latin answers. ʹ and ʺ are always accepted too.</p>
+          </div>
+        </div>
+      </section>
+
+      <section class="section">
         <h2>Test</h2>
         <div class="form-row">
           <div class="field">
@@ -1087,7 +1148,7 @@
             <p class="helper">Between 1 and 200. Letters repeat if there are more questions than selected letters.</p>
           </div>
           <div class="field">
-            <span class="label">Answer options per question</span>
+            <span class="label">Answer options per question (when picking)</span>
             ${switcher('optionCount', OPTION_COUNTS.map(n => [n, String(n)]))}
             <span class="label" style="margin-top:24px">Letter case in tests</span>
             ${switcher('letterCase', [['upper', 'Uppercase'], ['lower', 'Lowercase'], ['mixed', 'Mixed']])}
@@ -1114,7 +1175,7 @@
       <section class="section">
         <h2>Learn</h2>
         <div class="field">
-          <span class="label">Show the Latin equivalent after</span>
+          <span class="label">Show the answer after</span>
           ${switcher('revealDelay', REVEAL_DELAYS.map(s => [s, s ? `${s} s` : 'Off']))}
           <p class="helper">Gives you time to recall the letter before the answer appears. Off shows it immediately.</p>
         </div>
@@ -1299,7 +1360,7 @@
       const q = quiz.qs[quiz.i];
       if (q.done && e.key.toLowerCase() === 's') { e.preventDefault(); speak(q.l); return; }
       const idx = /^[0-9]$/.test(e.key) ? (e.key === '0' ? 9 : +e.key - 1) : -1;
-      if (!q.done && idx >= 0 && idx < q.options.length) { e.preventDefault(); answer(idx); }
+      if (!q.done && !q.typed && idx >= 0 && idx < q.options.length) { e.preventDefault(); answer(idx); }
       else if (q.done && (e.key === 'Enter' || e.key === ' ')) { e.preventDefault(); nextQuestion(); }
     }
   });

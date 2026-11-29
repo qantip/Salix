@@ -567,3 +567,20 @@ kbd { font-family: var(--mono); font-size: 11px; padding: 1px 5px; border: 1px s
   .spell__col { min-width: 30px; padding: 2px 4px; }
   .spell__col b { font-size: 20px; line-height: 28px; }
 }
+
+/* Typed answers */
+.typein { position: relative; display: flex; max-width: 480px; margin: 0 auto 8px; }
+.typein__input {
+  flex: 1; min-width: 0; height: 64px; padding: 0 16px;
+  background: var(--field); color: var(--text); border: 0; border-bottom: 1px solid var(--border-strong);
+  font-size: 32px; text-align: center;
+}
+.typein__input:focus { outline: 2px solid var(--focus); outline-offset: -2px; }
+.typein .btn { height: 64px; }
+.typein .option__icon { top: 22px; right: auto; left: 12px; }
+.typein.is-correct .typein__input { background: var(--success-bg); box-shadow: inset 0 0 0 2px var(--success); }
+.typein.is-correct .option__icon svg { fill: var(--success); }
+.typein.is-wrong .typein__input { background: var(--error-bg); box-shadow: inset 0 0 0 2px var(--error); }
+.typein.is-wrong .option__icon svg { fill: var(--error); }
+.typein__help { text-align: center; }
+.stage--reveal.is-hidden .stage__sound { visibility: hidden; }
