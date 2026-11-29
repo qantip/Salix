@@ -1,7 +1,7 @@
 {
   "name": "Salix – Cyrillic trainer",
   "short_name": "Salix",
-  "start_url": "./#/learn",
+  "start_url": "./#/practice",
   "scope": "./",
   "display": "standalone",
   "background_color": "#161616",

@@ -64,7 +64,77 @@
   const MODES = {
     cyr: { title: 'Cyrillic → Latin', prompt: 'Pick the matching Latin letter' },
     lat: { title: 'Latin → Cyrillic', prompt: 'Pick the matching Cyrillic letter' },
+    practice: { title: 'Practice' },
   };
+
+  // Practice introduces letters in this order: look-alikes first, then false friends, then new shapes.
+  const ORDER = [
+    'a', 'o', 'k', 'm', 't', 'e',
+    'v', 'n', 'r', 's', 'u', 'ch',
+    'b', 'd', 'l', 'p', 'z', 'g-ru', 'h-uk', 'i-ru', 'y-uk', 'i-uk', 'j', 'f',
+    'ja', 'ju', 'je', 'ji', 'jo', 'zh', 'c', 'cz', 'sz', 'szcz', 'y-ru', 'e-ru', 'soft', 'hard', 'g-uk',
+  ];
+  // Leitner boxes: after a correct answer a letter waits this long before it is asked again.
+  const DAY = 864e5;
+  const INTERVALS = [0, 0, DAY, 3 * DAY, 7 * DAY, 21 * DAY];
+  const STAGES = [
+    { key: 'new', label: 'Not started' },
+    { key: 'learning', label: 'Learning' },
+    { key: 'familiar', label: 'Familiar' },
+    { key: 'known', label: 'Known' },
+  ];
+  const stageOf = p => (!p ? 0 : p.box <= 1 ? 1 : p.box <= 3 ? 2 : 3);
+
+  // Reading practice. Stress is marked with U+0301 (as in learner dictionaries); "=" separates the Czech meaning.
+  const WORDS = {
+    ru: `ма́ма=máma па́па=táta кот=kocour дом=dům сок=džus нос=nos рот=ústa мир=mír сон=sen суп=polévka торт=dort
+      метро́=metro такси́=taxi банк=banka парк=park теа́тр=divadlo ко́фе=káva чай=čaj вода́=voda хлеб=chléb молоко́=mléko
+      сыр=sýr мя́со=maso ры́ба=ryba я́блоко=jablko го́род=město у́лица=ulice шко́ла=škola кни́га=kniha сло́во=slovo
+      друг=přítel брат=bratr сестра́=sestra де́ти=děti челове́к=člověk вре́мя=čas день=den ночь=noc у́тро=ráno
+      ве́чер=večer неде́ля=týden год=rok ле́то=léto зима́=zima весна́=jaro со́лнце=slunce луна́=měsíc мо́ре=moře
+      река́=řeka лес=les гора́=hora доро́га=cesta маши́на=auto по́езд=vlak самолёт=letadlo рабо́та=práce
+      де́ньги=peníze хорошо́=dobře пло́хо=špatně спаси́бо=děkuji пожа́луйста=prosím приве́т=ahoj да=ano нет=ne
+      где=kde что=co кто=kdo э́то=to я=já ты=ty мы=my вы=vy он=on она́=ona они́=oni большо́й=velký
+      ма́ленький=malý но́вый=nový ста́рый=starý кра́сный=červený Москва́=Moskva Росси́я=Rusko Пра́га=Praha
+      Че́хия=Česko борщ=boršč щи=šči (polévka) объём=objem съесть=sníst юг=jih ёж=ježek жук=brouk цирк=cirkus
+      ша́пка=čepice щу́ка=štika э́хо=ozvěna эта́ж=patro`,
+    uk: `ма́ма=máma та́то=táta кіт=kocour дім=dům сік=džus ніс=nos рот=ústa мир=mír сон=sen суп=polévka торт=dort
+      метро́=metro таксі́=taxi банк=banka парк=park теа́тр=divadlo ка́ва=káva чай=čaj вода́=voda хліб=chléb
+      молоко́=mléko сир=sýr ри́ба=ryba я́блуко=jablko мі́сто=město ву́лиця=ulice шко́ла=škola кни́га=kniha
+      сло́во=slovo друг=přítel брат=bratr сестра́=sestra ді́ти=děti люди́на=člověk час=čas день=den ніч=noc
+      ра́нок=ráno ве́чір=večer ти́ждень=týden рік=rok лі́то=léto зима́=zima весна́=jaro со́нце=slunce мо́ре=moře
+      рі́чка=řeka ліс=les гора́=hora доро́га=cesta маши́на=auto по́тяг=vlak літа́к=letadlo робо́та=práce
+      гро́ші=peníze до́бре=dobře пога́но=špatně дя́кую=děkuji приві́т=ahoj так=ano ні=ne де=kde що=co хто=kdo
+      це=to я=já ти=ty ми=my ви=vy він=on вона́=ona вони́=oni вели́кий=velký мале́нький=malý нови́й=nový
+      стари́й=starý черво́ний=červený Ки́їв=Kyjev Украї́на=Ukrajina Пра́га=Praha Льві́в=Lvov борщ=boršč ї́жа=jídlo
+      ї́сти=jíst єди́ний=jediný Євро́па=Evropa ґа́нок=zápraží ґу́дзик=knoflík га́рний=hezký голова́=hlava
+      ціна́=cena ща́стя=štěstí жі́нка=žena юна́к=mladík ще=ještě`,
+  };
+  const STRESS = '́';
+  // Letter id for each lowercase glyph, per language (Г is g in Russian but h in Ukrainian).
+  const GLYPH_ID = Object.fromEntries(['ru', 'uk'].map(g => [g,
+    Object.fromEntries(LETTERS.filter(l => l.langs.includes(g)).map(l => [l.lo, l.id]))]));
+  // Split a word into letters: [{ ch, id, lat, stressed }]. Non-letters (spaces) get id null.
+  function spell(word, lang) {
+    const out = [];
+    for (const ch of word) {
+      if (ch === STRESS) { if (out.length) out[out.length - 1].stressed = true; continue; }
+      const id = GLYPH_ID[lang][ch.toLowerCase()] || null;
+      let lat = id ? BY_ID[id].lat : ch;
+      // Russian е reads "je" at the start of a word and after a vowel or a hard/soft sign.
+      const prev = out[out.length - 1];
+      if (id === 'e' && lang === 'ru' && (!prev || !prev.id || /^[aeiouyèʹʺ]|^j[aou]/i.test(prev.lat))) lat = 'je';
+      if (id && ch !== ch.toLowerCase()) lat = capFirst(lat);
+      out.push({ ch, id, lat, stressed: false });
+    }
+    return out;
+  }
+  let wordList = null;
+  const allWords = () => wordList || (wordList = Object.entries(WORDS).flatMap(([lang, src]) =>
+    src.trim().split(/\s+(?=[^\s=]+=)/).map(pair => {
+      const [word, meaning] = pair.split('=');
+      return { lang, word, meaning, letters: spell(word, lang) };
+    })));
 
   // ---------- Icons (Carbon, 32px grid) ----------
   const icon = d => `<svg viewBox="0 0 32 32" aria-hidden="true">${d}</svg>`;
@@ -100,15 +170,19 @@
   const DEFAULTS = {
     count: 20, optionCount: 4, letterCase: 'upper', autoNext: true, guides: true,
     font: 'sans', theme: 'system', learnShuffle: false, revealDelay: 0,
-    sharedVoice: 'ru', soundLearn: false, soundQuiz: false,
+    sharedVoice: 'ru', soundLearn: false, soundQuiz: false, newLimit: 3,
     selected: LETTERS.map(l => l.id),
   };
+  const NEW_LIMITS = [1, 2, 3, 4, 5];
   const settings = Object.assign({}, DEFAULTS, load('settings', {}));
   settings.selected = settings.selected.filter(id => BY_ID[id]);
   if (!FONTS[settings.font]) settings.font = DEFAULTS.font;
   if (!OPTION_COUNTS.includes(settings.optionCount)) settings.optionCount = DEFAULTS.optionCount;
   if (!REVEAL_DELAYS.includes(settings.revealDelay)) settings.revealDelay = DEFAULTS.revealDelay;
+  if (!NEW_LIMITS.includes(settings.newLimit)) settings.newLimit = DEFAULTS.newLimit;
   let history = load('history', []);
+  // Practice progress per letter: { id: { box: 1..5, due: ms } }. Missing = not introduced yet.
+  let progress = load('progress', {});
 
   const saveSettings = () => save('settings', settings);
   const applyTheme = () => {
@@ -142,51 +216,48 @@
     return list.find(v => /natural|online|neural|google/i.test(v.name)) || list[0] || null;
   };
 
-  // Returns { text, voice, lang, approx } or null when this letter cannot be pronounced faithfully.
+  // Returns { text, voice, lang, approx }. voice may be null: Android often lists no voices (or lists them late),
+  // yet still speaks when the utterance only carries a language tag — so we never give up just because the list is empty.
   function speechFor(l) {
     if (!TTS) return null;
     const say = SAY[l.id];
-    const ru = voiceFor('ru'), uk = voiceFor('uk');
     const shared = l.langs.length === 2;
-    let order = shared ? (settings.sharedVoice === 'uk' ? ['uk', 'ru'] : ['ru', 'uk']) : l.langs;
-    if (l.langs[0] === 'uk' && !shared) order = ['uk', 'ru'];
+    const order = shared ? (settings.sharedVoice === 'uk' ? ['uk', 'ru'] : ['ru', 'uk'])
+      : l.langs[0] === 'uk' ? ['uk', 'ru'] : ['ru'];
     for (const lang of order) {
       const text = say[lang === 'ru' ? 0 : 1];
-      const voice = lang === 'ru' ? ru : uk;
+      const voice = voiceFor(lang);
       if (text && voice) return { text, voice, lang, approx: !l.langs.includes(lang) };
     }
-    return null;
+    const lang = order[0];
+    return { text: say[lang === 'ru' ? 0 : 1], voice: null, lang, approx: false };
   }
 
-  function speak(l) {
-    const s = speechFor(l);
-    if (!s) return;
-    TTS.cancel();
-    const u = new SpeechSynthesisUtterance(s.text);
-    u.voice = s.voice;
-    u.lang = s.voice.lang;
-    u.rate = 0.8;
-    TTS.speak(u);
+  let utterance = null; // kept referenced: Chrome on Android can drop an utterance that gets garbage-collected
+  function speakText(text, lang, voice = voiceFor(lang)) {
+    if (!TTS || !text) return;
+    if (TTS.speaking || TTS.pending) TTS.cancel(); // cancel() right before speak() silently drops speech on Android
+    TTS.resume();
+    utterance = new SpeechSynthesisUtterance(text);
+    if (voice) utterance.voice = voice;
+    utterance.lang = voice ? voice.lang : lang === 'ru' ? 'ru-RU' : 'uk-UA';
+    utterance.rate = 0.8;
+    TTS.speak(utterance);
   }
+  const speak = l => { const s = speechFor(l); if (s) speakText(s.text, s.lang, s.voice); };
 
   const soundBtn = (l, extra = '') => {
     if (!TTS) return '';
     const s = speechFor(l);
-    const title = !s
-      ? (voices.length ? 'No suitable voice installed for this letter' : 'Loading voices…')
-      : `Play sound${s.approx ? ' (approximated with a Russian voice)' : ''}`;
-    return `<button class="icon-btn ${extra}" data-say="${l.id}" title="${title}" aria-label="${title}" ${s ? '' : 'disabled'}>${I.sound}</button>`;
+    const title = `Play sound${s.approx ? ' (approximated with a Russian voice)' : ''}`;
+    return `<button class="icon-btn ${extra}" data-say="${l.id}" title="${title}" aria-label="${title}">${I.sound}</button>`;
   };
-  // Re-enable buttons rendered before the voice list arrived (Chrome loads voices asynchronously).
-  const refreshSoundButtons = () => $$('[data-say]').forEach(b => {
-    const tmp = document.createElement('div');
-    tmp.innerHTML = soundBtn(BY_ID[b.dataset.say], b.className.replace('icon-btn', '').trim());
-    const nb = tmp.firstElementChild;
-    b.disabled = nb.disabled; b.title = nb.title; b.setAttribute('aria-label', nb.title);
-  });
   document.addEventListener('click', e => {
-    const b = e.target.closest('[data-say]');
-    if (b && !b.disabled) { e.preventDefault(); e.stopPropagation(); speak(BY_ID[b.dataset.say]); }
+    const b = e.target.closest('[data-say],[data-say-word]');
+    if (!b) return;
+    e.preventDefault(); e.stopPropagation();
+    if (b.dataset.say) speak(BY_ID[b.dataset.say]);
+    else speakText(b.dataset.sayWord.replaceAll(STRESS, ''), b.dataset.lang);
   }, true);
 
   // ---------- Glyph renderer with typographic guide lines ----------
@@ -220,7 +291,7 @@
       };
     };
 
-    const padTop = 40, padBottom = cv.dataset.caption ? 36 : 20, labelW = guides ? 72 : 24;
+    const padTop = 40, padBottom = cv.dataset.caption ? 36 : 20, labelW = guides && w > 420 ? 72 : 16;
     let m = measure(100);
     const fs = Math.min(
       100 * (h - padTop - padBottom) / (m.top + m.bot),
@@ -263,22 +334,24 @@
 
   // ---------- Router ----------
   const ROUTES = {
+    practice: renderPractice,
     learn: renderLearn,
+    words: renderWords,
     'quiz-cyr': () => startQuiz('cyr'),
     'quiz-lat': () => startQuiz('lat'),
     stats: renderStats,
     settings: renderSettings,
   };
-  let current = 'learn';
+  let current = 'practice';
   function route() {
     const r = location.hash.replace(/^#\/?/, '');
-    current = ROUTES[r] ? r : 'learn';
+    current = ROUTES[r] ? r : 'practice';
     quiz = null;
     clearTimeout(autoTimer);
     clearTimeout(learn.timer);
     closeModal();
     $$('.shell__link').forEach(a => {
-      const on = a.dataset.route === current;
+      const on = current === a.dataset.route || current.startsWith(`${a.dataset.route}-`);
       a.classList.toggle('is-active', on);
       if (on) a.setAttribute('aria-current', 'page'); else a.removeAttribute('aria-current');
     });
@@ -396,6 +469,94 @@
     $(d > 0 ? '[data-act=next]' : '[data-act=prev]').focus();
   }
 
+  // ---------- Words (reading practice) ----------
+  const wordsView = { lang: 'all', all: false, order: [], i: 0, shown: false, key: '' };
+  const canRead = w => w.letters.every(x => !x.id || progress[x.id]);
+
+  function renderWords() {
+    const none = !introduced().length;
+    const all = wordsView.all || none;
+    const pool = allWords().filter(w => (wordsView.lang === 'all' || w.lang === wordsView.lang) && (all || canRead(w)));
+    const key = `${wordsView.lang}|${all}|${pool.length}`;
+    if (key !== wordsView.key) {
+      wordsView.key = key;
+      wordsView.order = shuffle(pool.slice());
+      wordsView.i = 0;
+      wordsView.shown = false;
+    }
+    const w = wordsView.order[wordsView.i];
+    const sw = (k, opts) => `<div class="switcher" data-wview="${k}">${opts.map(([v, t]) =>
+      `<button class="switcher__btn ${wordsView[k] === v ? 'is-selected' : ''}" data-value="${v}">${t}</button>`).join('')}</div>`;
+    const translit = w ? w.letters.map(x => (x.stressed ? `<u>${x.lat}</u>` : x.lat)).join('') : '';
+
+    main.innerHTML = `
+      <div class="page-head">
+        <h1>Words</h1>
+        <p>Reading a word is more than knowing its letters: sound it out letter by letter, blend the syllables, then check.</p>
+      </div>
+      <div class="filters">
+        ${sw('lang', [['all', 'Both'], ['ru', 'Russian'], ['uk', 'Ukrainian']])}
+        <label class="toggle">
+          <input type="checkbox" data-act="all" ${all ? 'checked' : ''} ${none ? 'disabled' : ''}>
+          <span class="toggle__track"></span>
+          <span class="toggle__text">Include letters I haven't practised</span>
+        </label>
+      </div>
+      ${none ? `<div class="notice">${I.warning}<span>You haven't started <a href="#/practice">Practice</a> yet, so all words are shown. Once you practise, this page only shows words made of letters you know.</span></div>` : ''}
+      ${!w ? `<div class="empty"><h2>No words yet</h2><p>None of the words use only the letters you know. Practise a few more letters and come back.</p><a class="btn btn--primary" href="#/practice">Practice ${I.right}</a></div>` : `
+      <div class="wcard">
+        <div class="wcard__head">
+          <span class="tag tag--${w.lang}">${LANG_LABEL[w.lang]}</span>
+          <span class="counter">${wordsView.i + 1} / ${wordsView.order.length}</span>
+        </div>
+        <div class="wcard__word" ${fontStyle(glyphFont())}>${w.word}</div>
+        <div class="wcard__answer" ${wordsView.shown ? '' : 'hidden'}>
+          <div class="spell">${w.letters.map(x => x.id
+            ? `<span class="spell__col ${x.stressed ? 'is-stressed' : ''}"><b ${fontStyle(glyphFont())}>${x.ch}${x.stressed ? STRESS : ''}</b><small>${x.lat}</small></span>`
+            : '<span class="spell__gap"></span>').join('')}</div>
+          <div class="wcard__meaning"><span class="wcard__translit">${translit}</span><span>= ${w.meaning}</span></div>
+        </div>
+      </div>
+      <div class="learn__controls">
+        <div class="btn-row">
+          ${TTS ? `<button class="btn btn--secondary" data-say-word="${w.word}" data-lang="${w.lang}">Listen ${I.sound}</button>` : ''}
+          <button class="btn btn--primary" data-act="word-next">${wordsView.shown ? 'Next word' : 'Check'} ${I.right}</button>
+        </div>
+        <span class="kbd-hint"><kbd>Space</kbd> to check / continue</span>
+      </div>`}
+      <details class="tips">
+        <summary>Reading tips</summary>
+        <ul>
+          <li>Go letter by letter, then join them into syllables: <b>ма-ма</b>, <b>мо-ло-ко</b>.</li>
+          <li>The mark over a vowel (<b>а́</b>) shows the stressed syllable. Learner books print it, normal texts don't.</li>
+          <li><b>Russian:</b> an unstressed <b>о</b> sounds like <i>a</i> — молоко́ reads <i>malako</i>. Unstressed е and я sound close to <i>i</i>.</li>
+          <li><b>Russian:</b> е reads <i>je</i> at the start of a word or after a vowel, otherwise <i>e</i> and it softens the consonant before it.</li>
+          <li><b>ь</b> softens the consonant before it, like Czech ň, ď, ť: день ≈ <i>deň</i>.</li>
+          <li><b>Ukrainian:</b> о is always <i>o</i>, и sounds like <i>y</i>, і like <i>i</i>, and г is <i>h</i>.</li>
+        </ul>
+      </details>`;
+
+    $$('[data-wview]').forEach(s => $$('.switcher__btn', s).forEach(b => (b.onclick = () => { wordsView[s.dataset.wview] = b.dataset.value; renderWords(); })));
+    $('[data-act=all]').onchange = e => { wordsView.all = e.target.checked; renderWords(); };
+    const next = $('[data-act=word-next]');
+    if (next) next.onclick = stepWord;
+  }
+
+  function stepWord() {
+    if (!wordsView.order.length) return;
+    if (!wordsView.shown) {
+      wordsView.shown = true;
+      const w = wordsView.order[wordsView.i];
+      if (settings.soundLearn) speakText(w.word.replaceAll(STRESS, ''), w.lang);
+    } else {
+      wordsView.shown = false;
+      wordsView.i = (wordsView.i + 1) % wordsView.order.length;
+      if (!wordsView.i) shuffle(wordsView.order);
+    }
+    renderWords();
+    $('[data-act=word-next]').focus();
+  }
+
   // ---------- Quiz ----------
   let quiz = null;
   let autoTimer = 0;
@@ -436,8 +597,141 @@
     const options = shuffle([keyOf(l), ...wrong]).map(k => ({
       key: k, label: label(k), hint: mode === 'cyr' ? HINTS[k] || '' : '',
     }));
-    return { l, up, options, answer: keyOf(l), prompt: mode === 'cyr' ? cyrOf(l, up) : latOf(l, up) };
+    return { l, up, mode, options, answer: keyOf(l), prompt: mode === 'cyr' ? cyrOf(l, up) : latOf(l, up) };
   }
+
+  // ---------- Practice (spaced repetition, a few new letters at a time) ----------
+  const now = () => Date.now();
+  const scope = () => ORDER.filter(id => settings.selected.includes(id));
+  const introduced = () => scope().filter(id => progress[id]);
+  const dueIds = () => introduced().filter(id => progress[id].due <= now())
+    .sort((a, b) => progress[a].box - progress[b].box || progress[a].due - progress[b].due);
+  const learningCount = () => introduced().filter(id => progress[id].box <= 1).length;
+  const newIds = (force = false) => {
+    const room = force ? settings.newLimit : settings.newLimit - learningCount();
+    return room > 0 ? scope().filter(id => !progress[id]).slice(0, room) : [];
+  };
+  const saveProgress = () => save('progress', progress);
+
+  function startPractice(force = false) {
+    const fresh = newIds(force);
+    const seq = shuffle(dueIds().slice(0, 15)).map(id => ({ l: BY_ID[id] }));
+    // Each new letter: an intro card, a question right after, then two more spread through the session.
+    fresh.forEach((id, n) => {
+      const at = Math.min(seq.length, n * 3);
+      const l = BY_ID[id];
+      seq.splice(at, 0, { l, intro: true }, { l, fresh: true });
+      seq.splice(Math.min(seq.length, at + 4), 0, { l, fresh: true });
+      seq.splice(Math.min(seq.length, at + 8), 0, { l, fresh: true });
+    });
+    if (!seq.length) return renderPractice();
+    quiz = { mode: 'practice', practice: true, i: 0, correct: 0, wrong: 0, misses: {}, mistakes: [], start: now(), qs: seq, tries: {}, fresh };
+    drawQuestion();
+  }
+
+  // Practice answers update the letter's box: a first-try success moves it up (asked again later), a miss sends it back to box 1.
+  function recordPractice(q, ok) {
+    const id = q.l.id;
+    const t = quiz.tries[id] || (quiz.tries[id] = { first: null, requeued: 0 });
+    if (t.first === null && !q.fresh) {
+      t.first = ok;
+      if (ok) { const box = Math.min(5, progress[id].box + 1); progress[id] = { box, due: now() + INTERVALS[box] }; }
+    }
+    if (!ok) {
+      progress[id] = { box: 1, due: now() };
+      if (t.requeued < 2) { t.requeued++; quiz.qs.splice(Math.min(quiz.qs.length, quiz.i + 3), 0, { l: q.l, fresh: true }); }
+    }
+    saveProgress();
+  }
+
+  function renderPractice() {
+    const ids = scope();
+    if (!ids.length) return emptyPool('Practice');
+    const due = dueIds().length, fresh = newIds().length;
+    const counts = [0, 0, 0, 0];
+    ids.forEach(id => counts[stageOf(progress[id])]++);
+    const nextDue = introduced().map(id => progress[id].due).filter(d => d > now()).sort((a, b) => a - b)[0];
+    const when = nextDue ? new Intl.RelativeTimeFormat(undefined, { numeric: 'auto' })
+      .format(Math.max(1, Math.round((nextDue - now()) / 36e5)), 'hour') : '';
+    main.innerHTML = `
+      <div class="page-head">
+        <h1>Practice</h1>
+        <p>Short daily sessions. New letters arrive ${settings.newLimit} at a time, only once the previous ones stick.
+        Letters you know come back less and less often; mistakes come back right away.</p>
+      </div>
+      <div class="tiles">
+        ${STAGES.map((s, k) => `<div class="tile tile--${s.key}"><span>${s.label}</span><b>${counts[k]}</b></div>`).join('')}
+      </div>
+      <div class="practice__start">
+        ${due || fresh ? `
+          <button class="btn btn--primary" data-act="start">Start session ${I.right}</button>
+          <span class="helper">${[due && `${due} to review`, fresh && `${fresh} new letter${fresh > 1 ? 's' : ''}`].filter(Boolean).join(' · ')}</span>`
+        : counts[0] ? `
+          <span>All caught up${when ? ` — next review ${when}` : ''}.</span>
+          <button class="btn btn--tertiary" data-act="force">Learn new letters anyway ${I.add}</button>`
+        : `<span>All selected letters are in rotation${when ? ` — next review ${when}` : ''}. Try <a href="#/words">reading words</a>.</span>`}
+      </div>
+      <div class="section">
+        <h2>Your letters</h2>
+        <div class="legend">${STAGES.map(s => `<span class="legend__item legend__item--${s.key}">${s.label}</span>`).join('')}</div>
+        <div class="lgrid">
+          ${ids.map(id => {
+            const l = BY_ID[id], st = STAGES[stageOf(progress[id])];
+            return `<div class="lgrid__item lgrid__item--${st.key}" title="${l.lat} · ${st.label}">
+              <span ${fontStyle(glyphFont())}>${l.up}${l.lo}</span>
+              <small>${progress[id] ? l.lat : '·'}</small>
+            </div>`;
+          }).join('')}
+        </div>
+        <p class="helper">Which letters take part is set by the letter selection in <a href="#/settings">Settings</a>.</p>
+      </div>`;
+    const s = $('[data-act=start]'), f = $('[data-act=force]');
+    if (s) s.onclick = () => startPractice();
+    if (f) f.onclick = () => startPractice(true);
+  }
+
+  function drawIntro(q) {
+    const l = q.l;
+    q.done = true;
+    if (!progress[l.id]) { progress[l.id] = { box: 1, due: now() }; saveProgress(); }
+    const latPair = capFirst(l.lat) === l.lat ? l.lat : `${capFirst(l.lat)} ${l.lat}`;
+    main.innerHTML = `
+      <div class="quiz">
+        ${quizHead()}
+        <div class="intro">
+          <div class="intro__head"><span class="tag tag--green">New letter</span>${langTags(l)}${soundBtn(l, 'icon-btn--sm')}</div>
+          <div class="stage stage--intro"><canvas data-glyph="${l.up} ${l.lo}" role="img" aria-label="${l.up} ${l.lo}"></canvas></div>
+          <div class="intro__lat">reads as <b>${latPair}</b>${HINTS[l.lat] ? ` <span class="helper">(${HINTS[l.lat]})</span>` : ''}</div>
+          ${l.note ? `<p class="learn__note">${l.note}</p>` : ''}
+        </div>
+        <div class="quiz__actions"><span></span>
+          <button class="btn btn--primary" data-act="next">Got it ${I.right}</button>
+        </div>
+      </div>`;
+    $('[data-act=next]').onclick = nextQuestion;
+    $('[data-act=next]').focus();
+    if (settings.soundLearn) speak(l);
+    redrawAll();
+  }
+
+  const quizHead = () => {
+    const n = quiz.qs.length;
+    return `
+      <div class="quiz__top">
+        ${quiz.practice ? '<h1>Practice</h1>' : `
+          <div class="switcher" role="tablist">
+            ${['cyr', 'lat'].map(m => `<a class="switcher__btn ${quiz.mode === m ? 'is-selected' : ''}" href="#/quiz-${m}">${MODES[m].title}</a>`).join('')}
+          </div>`}
+        <div class="score" aria-live="polite">
+          <div class="score__item score__item--ok"><span>Correct</span><b data-score="ok">${quiz.correct}</b></div>
+          <div class="score__item score__item--bad"><span>Incorrect</span><b data-score="bad">${quiz.wrong}</b></div>
+        </div>
+      </div>
+      <div class="progress">
+        <div class="progress__head"><span>${quiz.practice ? 'Step' : 'Question'} ${quiz.i + 1} of ${n}</span><span>${Math.round(quiz.i / n * 100)}%</span></div>
+        <div class="progress__track"><div class="progress__bar" style="width:${quiz.i / n * 100}%"></div></div>
+      </div>`;
+  };
 
   function startQuiz(mode) {
     const p = pool();
@@ -451,28 +745,24 @@
 
   function drawQuestion() {
     const q = quiz.qs[quiz.i];
+    if (q.intro) return drawIntro(q);
+    if (!q.options) {
+      // Practice builds questions lazily (re-queued letters are added mid-session); mostly Cyrillic → Latin.
+      const up = settings.letterCase === 'upper' || (settings.letterCase === 'mixed' && Math.random() < 0.5);
+      Object.assign(q, makeQuestion(Math.random() < 0.75 ? 'cyr' : 'lat', q.l, up, introduced().map(id => BY_ID[id])));
+    }
     const n = quiz.qs.length;
-    const mode = MODES[quiz.mode];
-    const hint = quiz.mode === 'lat' ? HINTS[q.l.lat] : '';
-    const optFont = quiz.mode === 'lat' ? fontStyle(glyphFont()) : '';
+    const mode = MODES[q.mode];
+    const hint = q.mode === 'lat' ? HINTS[q.l.lat] : '';
+    const optFont = q.mode === 'lat' ? fontStyle(glyphFont()) : '';
     const nOpt = q.options.length;
     const keyLabel = k => (k === 9 ? 0 : k + 1);
     main.innerHTML = `
       <div class="quiz">
-        <div class="quiz__top">
-          <h1>${mode.title}</h1>
-          <div class="score" aria-live="polite">
-            <div class="score__item score__item--ok"><span>Correct</span><b data-score="ok">${quiz.correct}</b></div>
-            <div class="score__item score__item--bad"><span>Incorrect</span><b data-score="bad">${quiz.wrong}</b></div>
-          </div>
-        </div>
-        <div class="progress">
-          <div class="progress__head"><span>Question ${quiz.i + 1} of ${n}</span><span>${Math.round(quiz.i / n * 100)}%</span></div>
-          <div class="progress__track"><div class="progress__bar" style="width:${quiz.i / n * 100}%"></div></div>
-        </div>
+        ${quizHead()}
         <div class="stage stage--quiz">
           <div class="stage__corner">${langTags(q.l)}<span class="tag">${q.up ? 'Uppercase' : 'Lowercase'}</span></div>
-          <canvas data-glyph="${q.prompt}" ${quiz.mode === 'lat' ? 'data-font="lat"' : ''} ${hint ? 'data-caption="1"' : ''} role="img" aria-label="${q.prompt}"></canvas>
+          <canvas data-glyph="${q.prompt}" ${q.mode === 'lat' ? 'data-font="lat"' : ''} ${hint ? 'data-caption="1"' : ''} role="img" aria-label="${q.prompt}"></canvas>
           ${hint ? `<div class="stage__caption">${hint}</div>` : ''}
         </div>
         <p class="quiz__prompt">${mode.prompt}</p>
@@ -487,13 +777,16 @@
         </div>
         <div class="feedback" aria-live="polite"></div>
         <div class="quiz__actions">
-          <button class="btn btn--ghost" data-act="restart">Restart test ${I.restart}</button>
+          ${quiz.practice ? '<button class="btn btn--ghost" data-act="end">End session</button>' : `<button class="btn btn--ghost" data-act="restart">Restart test ${I.restart}</button>`}
           <span class="kbd-hint"><kbd>1</kbd>–<kbd>${keyLabel(nOpt - 1)}</kbd> to answer, <kbd>Enter</kbd> to continue</span>
           <button class="btn btn--primary" data-act="next" hidden>${quiz.i + 1 === n ? 'See results' : 'Next question'} ${I.right}</button>
         </div>
       </div>`;
     $$('.option').forEach(b => (b.onclick = () => answer(+b.dataset.k)));
-    $('[data-act=restart]').onclick = () => startQuiz(quiz.mode);
+    const restart = $('[data-act=restart]');
+    if (restart) restart.onclick = () => startQuiz(quiz.mode);
+    const end = $('[data-act=end]');
+    if (end) end.onclick = route; // the hash is already #/practice, so a link would not navigate
     $('[data-act=next]').onclick = nextQuestion;
     redrawAll();
   }
@@ -509,6 +802,7 @@
       quiz.misses[q.l.id] = (quiz.misses[q.l.id] || 0) + 1;
       quiz.mistakes.push(q.l.id);
     }
+    if (quiz.practice) recordPractice(q, ok);
 
     $$('.option').forEach((b, j) => {
       b.disabled = true;
@@ -543,10 +837,10 @@
 
   function finishQuiz() {
     const dur = Math.round((Date.now() - quiz.start) / 1000);
-    const total = quiz.qs.length;
+    const total = quiz.correct + quiz.wrong;
     const pct = Math.round(quiz.correct / total * 100);
     const seen = {};
-    quiz.qs.forEach(q => (seen[q.l.id] = (seen[q.l.id] || 0) + 1));
+    quiz.qs.filter(q => !q.intro).forEach(q => (seen[q.l.id] = (seen[q.l.id] || 0) + 1));
     history.push({ ts: Date.now(), mode: quiz.mode, total, correct: quiz.correct, wrong: quiz.wrong, dur, misses: quiz.misses, seen });
     if (history.length > 1000) history = history.slice(-1000);
     save('history', history);
@@ -555,10 +849,14 @@
     quiz.mistakes.forEach(id => (counts[id] = (counts[id] || 0) + 1));
     const missed = Object.entries(counts).sort((a, b) => b[1] - a[1]);
     const mode = quiz.mode;
+    const fresh = quiz.fresh || [];
 
     main.innerHTML = `
       <div class="quiz">
-        <div class="page-head"><h1>Test complete</h1><p>${MODES[mode].title}</p></div>
+        <div class="page-head"><h1>${quiz.practice ? 'Session complete' : 'Test complete'}</h1>
+          <p>${quiz.practice
+            ? (fresh.length ? `New: <span ${fontStyle(glyphFont())}>${fresh.map(id => BY_ID[id].up + BY_ID[id].lo).join(', ')}</span>. ` : '') + 'Letters you got right on the first try will come back later; misses come back next session.'
+            : MODES[mode].title}</p></div>
         <div class="result">
           <div>
             <span class="label">Accuracy</span>
@@ -576,12 +874,17 @@
           <div class="missed">${missed.map(([id, c]) => missedItem(BY_ID[id], c)).join('')}</div>`
         : `<div class="notice" style="border-left-color:var(--success);background:var(--success-bg)">${I.checkFilled.replace('<svg', '<svg style="fill:var(--success)"')} Perfect score — no mistakes.</div>`}
         <div class="btn-row btn-row--spaced" style="margin-top:32px">
-          <button class="btn btn--primary" data-act="again">New test ${I.restart}</button>
-          <a class="btn btn--tertiary" href="#/stats">View statistics ${I.right}</a>
+          ${mode === 'practice'
+            ? `<button class="btn btn--primary" data-act="back">Back to practice ${I.right}</button><a class="btn btn--tertiary" href="#/words">Read words ${I.right}</a>`
+            : `<button class="btn btn--primary" data-act="again">New test ${I.restart}</button><a class="btn btn--tertiary" href="#/stats">View statistics ${I.right}</a>`}
         </div>
       </div>`;
     quiz = null;
-    $('[data-act=again]').onclick = () => startQuiz(mode);
+    const back = $('[data-act=back]');
+    if (back) { back.onclick = route; back.focus(); }
+    const again = $('[data-act=again]');
+    if (!again) return;
+    again.onclick = () => startQuiz(mode);
     $('[data-act=again]').focus();
   }
 
@@ -619,10 +922,10 @@
         <td>${dateFmt.format(new Date(h.ts))}</td>
         <td>${MODES[h.mode] ? MODES[h.mode].title : h.mode}</td>
         <td class="num">${h.total}</td>
-        <td class="num">${h.correct}</td>
-        <td class="num">${h.wrong}</td>
+        <td class="num hide-sm">${h.correct}</td>
+        <td class="num hide-sm">${h.wrong}</td>
         <td><div class="acc"><div class="acc__track"><div class="acc__bar" style="width:${p}%;background:${pctColor(p)}"></div></div><span class="acc__val">${p}%</span></div></td>
-        <td class="num">${h.dur != null ? fmtDur(h.dur) : '–'}</td>
+        <td class="num hide-sm">${h.dur != null ? fmtDur(h.dur) : '–'}</td>
       </tr>`;
     }).join('');
 
@@ -638,7 +941,7 @@
         <h2>Past tests</h2>
         <div class="table-wrap">
           <table class="table">
-            <thead><tr><th>Date</th><th>Mode</th><th class="num">Questions</th><th class="num">Correct</th><th class="num">Incorrect</th><th>Accuracy</th><th class="num">Time</th></tr></thead>
+            <thead><tr><th>Date</th><th>Mode</th><th class="num">Questions</th><th class="num hide-sm">Correct</th><th class="num hide-sm">Incorrect</th><th>Accuracy</th><th class="num hide-sm">Time</th></tr></thead>
             <tbody>${rows}</tbody>
           </table>
         </div>
@@ -681,20 +984,20 @@
       <div class="section" data-letter-stats>
         <h2>Letters</h2>
         <div class="filters">
-          <div><span class="label">Mode</span>${sw('mode', [['all', 'Both'], ['cyr', 'Cyrillic → Latin'], ['lat', 'Latin → Cyrillic']])}</div>
+          <div><span class="label">Mode</span>${sw('mode', [['all', 'All'], ['practice', 'Practice'], ['cyr', 'Cyr → Lat'], ['lat', 'Lat → Cyr']])}</div>
           <div><span class="label">Sort by</span>${sw('sort', [['alpha', 'Alphabet'], ['worst', 'Lowest accuracy'], ['shown', 'Most shown']])}</div>
         </div>
         ${untracked ? `<p class="helper" style="margin-bottom:12px">Some older tests were taken before per-letter tracking was added and are not included here.</p>` : ''}
         <div class="table-wrap">
           <table class="table">
-            <thead><tr><th>Letter</th><th>Latin</th><th>Language</th><th class="num">Shown</th><th class="num">Correct</th><th>Accuracy</th></tr></thead>
+            <thead><tr><th>Letter</th><th>Latin</th><th class="hide-sm">Language</th><th class="num">Shown</th><th class="num hide-sm">Correct</th><th>Accuracy</th></tr></thead>
             <tbody>${rows.map(r => `
               <tr class="${r.shown ? '' : 'is-untested'}">
                 <td><span class="letter-cell" ${glyph}>${r.l.up} ${r.l.lo}</span>${soundBtn(r.l, 'icon-btn--sm')}</td>
                 <td>${r.l.lat}</td>
-                <td>${langTags(r.l)}</td>
+                <td class="hide-sm">${langTags(r.l)}</td>
                 <td class="num">${r.shown}</td>
-                <td class="num">${r.shown ? r.correct : '–'}</td>
+                <td class="num hide-sm">${r.shown ? r.correct : '–'}</td>
                 <td>${r.pct == null ? '<span class="helper">Not tested yet</span>'
                   : `<div class="acc"><div class="acc__track"><div class="acc__bar" style="width:${r.pct}%;background:${pctColor(r.pct)}"></div></div><span class="acc__val">${r.pct}%</span></div>`}</td>
               </tr>`).join('')}
@@ -785,6 +1088,21 @@
             <span class="label" style="margin-top:24px">Letter case in tests</span>
             ${switcher('letterCase', [['upper', 'Uppercase'], ['lower', 'Lowercase'], ['mixed', 'Mixed']])}
             <div style="margin-top:24px">${toggle('autoNext', 'Continue automatically after a correct answer')}</div>
+          </div>
+        </div>
+      </section>
+
+      <section class="section">
+        <h2>Practice</h2>
+        <div class="form-row">
+          <div class="field">
+            <span class="label">New letters at a time</span>
+            ${switcher('newLimit', NEW_LIMITS.map(n => [n, String(n)]))}
+            <p class="helper">New letters are only added while fewer than this many are still being learned.</p>
+          </div>
+          <div class="field">
+            <span class="label">Progress</span>
+            <button class="btn btn--danger-tertiary" data-act="reset-progress" ${Object.keys(progress).length ? '' : 'disabled'}>Reset practice progress</button>
           </div>
         </div>
       </section>
@@ -884,7 +1202,7 @@
     $$('.switcher').forEach(sw => $$('.switcher__btn', sw).forEach(b => (b.onclick = () => {
       const key = sw.dataset.setting;
       settings[key] = typeof DEFAULTS[key] === 'number' ? +b.dataset.value : b.dataset.value;
-      saveSettings(); applyTheme(); refreshSoundButtons();
+      saveSettings(); applyTheme();
       $$('.switcher__btn', sw).forEach(x => { const on = x === b; x.classList.toggle('is-selected', on); x.setAttribute('aria-checked', on); });
     })));
     $$('[data-font-key]').forEach(b => (b.onclick = () => {
@@ -918,6 +1236,12 @@
       confirm: 'Clear statistics',
       onConfirm: () => { history = []; save('history', history); renderSettings(); },
     });
+    $('[data-act=reset-progress]').onclick = () => openModal({
+      label: 'Practice', title: 'Reset practice progress?',
+      body: `All ${Object.keys(progress).length} practised letters go back to "Not started". Statistics are kept.`,
+      confirm: 'Reset progress',
+      onConfirm: () => { progress = {}; saveProgress(); renderSettings(); },
+    });
     syncLetters();
   }
 
@@ -926,12 +1250,14 @@
       const v = voiceFor(lang);
       return `<div class="voice">
         <span class="tag tag--${lang}">${LANG_LABEL[lang]}</span>
-        <span class="voice__name">${v ? v.name : `<span class="helper">No ${name} voice installed</span>`}</span>
-        ${v ? soundBtn(BY_ID[sample], 'icon-btn--sm') : ''}
+        <span class="voice__name">${v ? v.name : `<span class="helper">No ${name} voice listed — the system default will be tried</span>`}</span>
+        <button class="icon-btn icon-btn--sm" data-say-word="${sample}" data-lang="${lang}" title="Test" aria-label="Test ${name} voice">${I.sound}</button>
       </div>`;
     };
-    return `${row('ru', 'Russian', 'zh')}${row('uk', 'Ukrainian', 'h-uk')}
-      <p class="helper">Sounds use your system's text-to-speech voices; each letter is spoken by its name (e.g. Б as "бэ"). Without a Ukrainian voice, Ukrainian-only letters fall back to the Russian voice where it sounds close enough (Ukrainian Г has no Russian equivalent). On Windows, add voices in Settings → Time &amp; language → Speech; Microsoft Edge also offers online voices for both languages.</p>`;
+    return `${row('ru', 'Russian', 'Привет, как дела?')}${row('uk', 'Ukrainian', 'Привіт, як справи?')}
+      <p class="helper">Sounds use your device's text-to-speech; each letter is spoken by its name (e.g. Б as "бэ").
+      <b>Android:</b> open Settings → Accessibility → Text-to-speech output, choose Speech Services by Google, then under Language/Install voice data download Russian and Ukrainian. Also make sure media volume is up and the phone isn't silenced.
+      <b>Windows:</b> Settings → Time &amp; language → Speech, or use Microsoft Edge, which has online voices for both languages.</p>`;
   }
 
   function syncLetters() {
@@ -962,6 +1288,9 @@
       if (e.key === ' ' && learn.hidden) { e.preventDefault(); revealLearn(); }
       if (e.key.toLowerCase() === 's') { e.preventDefault(); speak(BY_ID[learn.order[learn.i]]); }
     }
+    if (current === 'words' && (e.key === ' ' || e.key === 'Enter' || e.key === 'ArrowRight') && $('[data-act=word-next]')) {
+      e.preventDefault(); stepWord();
+    }
     if (quiz && quiz.qs[quiz.i]) {
       const q = quiz.qs[quiz.i];
       if (q.done && e.key.toLowerCase() === 's') { e.preventDefault(); speak(q.l); return; }
@@ -977,12 +1306,16 @@
     loadVoices();
     TTS.addEventListener('voiceschanged', () => {
       loadVoices();
-      refreshSoundButtons();
       const vs = $('[data-voices]');
       if (vs) vs.innerHTML = voiceStatus();
     });
   }
   window.addEventListener('hashchange', route);
+  // Tapping the current tab (e.g. Practice during a session) fires no hashchange, so re-route by hand.
+  $('.shell__nav').addEventListener('click', e => {
+    const a = e.target.closest('a');
+    if (a && a.getAttribute('href') === location.hash) { e.preventDefault(); route(); }
+  });
   let resizeRaf = 0;
   window.addEventListener('resize', () => { cancelAnimationFrame(resizeRaf); resizeRaf = requestAnimationFrame(redrawAll); });
   window.matchMedia('(prefers-color-scheme: dark)').addEventListener('change', redrawAll);
