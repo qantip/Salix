@@ -85,24 +85,14 @@
     'b', 'd', 'l', 'p', 'z', 'g-ru', 'h-uk', 'i-ru', 'y-uk', 'i-uk', 'j', 'f',
     'ja', 'ju', 'je', 'ji', 'jo', 'zh', 'c', 'cz', 'sz', 'szcz', 'y-ru', 'e-ru', 'soft', 'hard', 'g-uk',
   ];
-  // Each practised letter has a score 0..100 (progress[id].s). Right answers add less the higher it is,
-  // wrong ones remove a share of it, so a lapse at 100 costs far more than a miss on a new letter.
-  const DAY = 864e5;
-  const gain = s => 1.5 + (100 - s) * 0.1;
-  const loss = s => s * 0.4;
-  // Time until the letter is asked again grows with the score (0 below 15, 21 days at 100).
-  const intervalOf = s => (s < 15 ? 0 : 21 * DAY * (s / 100) ** 2);
-  const bump = (p, ok) => {
-    const s = Math.max(0, Math.min(100, ok ? (p ? p.s : 0) + gain(p ? p.s : 0) : (p ? p.s : 0) - loss(p ? p.s : 0)));
-    return { s, due: ok ? now() + intervalOf(s) : now() };
-  };
+  // Scores, review dates and the new-letter gate live in srs.js.
   const STAGES = [
     { key: 'new', label: 'Not started' },
     { key: 'learning', label: 'Learning' },
     { key: 'familiar', label: 'Familiar' },
     { key: 'known', label: 'Known' },
   ];
-  const stageOf = p => (!p ? 0 : p.s < 40 ? 1 : p.s < 90 ? 2 : 3);
+  const stageOf = p => (!p ? 0 : p.s < SRS.SOLID ? 1 : p.s < SRS.KNOWN ? 2 : 3);
 
   // Reading practice. Stress is marked with U+0301 (as in learner dictionaries); "=" separates the Czech meaning.
   const WORDS = {
@@ -206,7 +196,7 @@
   // Question directions allowed by the Direction setting.
   const modes = () => (settings.direction === 'both' ? ['cyr', 'lat'] : [settings.direction]);
   let history = load('history', []);
-  // Practice progress per letter: { id: { s: 0..100, due: ms } }. Missing = not introduced yet.
+  // Practice progress per letter: { id: { s: 0..100, due: ms, lapsed? } }. Missing = not introduced yet.
   let progress = load('progress', {});
   // Migrate the old Leitner boxes (1..5) to scores.
   Object.values(progress).forEach(p => { if (p.s === undefined) { p.s = [0, 5, 45, 65, 80, 95][p.box] || 0; delete p.box; } });
@@ -386,13 +376,13 @@
     window.scrollTo(0, 0);
   }
 
-  function emptyPool(title) {
+  function emptyPool(title, notStarted = false) {
     main.innerHTML = `
       <div class="page-head"><h1>${title}</h1></div>
       <div class="empty">
-        <h2>No letters selected</h2>
-        <p>Choose which letters to practise in Settings.</p>
-        <a class="btn btn--primary" href="#/settings">Open settings ${I.right}</a>
+        <h2>${notStarted ? 'No letters learned yet' : 'No letters selected'}</h2>
+        <p>${notStarted ? 'Tests only ask letters you have already met in Practice.' : 'Choose which letters to practise in Settings.'}</p>
+        <a class="btn btn--primary" href="#/${notStarted ? 'practice' : 'settings'}">${notStarted ? 'Practice' : 'Open settings'} ${I.right}</a>
       </div>`;
   }
 
@@ -635,19 +625,16 @@
   const now = () => Date.now();
   const scope = () => ORDER.filter(id => settings.selected.includes(id));
   const introduced = () => scope().filter(id => progress[id]);
-  const dueIds = () => introduced().filter(id => progress[id].due <= now())
+  const dueIds = () => introduced().filter(id => SRS.isDue(progress[id], now()))
     .sort((a, b) => progress[a].s - progress[b].s || progress[a].due - progress[b].due);
-  const learningCount = () => introduced().filter(id => stageOf(progress[id]) === 1).length;
-  const newIds = (force = false) => {
-    const room = force ? settings.newLimit : settings.newLimit - learningCount();
-    return room > 0 ? scope().filter(id => !progress[id]).slice(0, room) : [];
-  };
+  const newIds = () => scope().filter(id => !progress[id])
+    .slice(0, SRS.room(introduced().map(id => progress[id]), settings.newLimit, now()));
   const saveProgress = () => save('progress', progress);
 
-  function startPractice(force = false) {
-    const fresh = newIds(force);
+  function startPractice() {
+    const fresh = newIds();
     // Spot checks: a few letters that aren't due yet, mixed in to catch ones quietly forgotten.
-    const checks = shuffle(introduced().filter(id => progress[id].due > now())).slice(0, 3).map(id => ({ l: BY_ID[id] }));
+    const checks = shuffle(introduced().filter(id => !SRS.isDue(progress[id], now()))).slice(0, 3).map(id => ({ l: BY_ID[id] }));
     const seq = shuffle(dueIds().slice(0, 15).map(id => ({ l: BY_ID[id] })).concat(checks));
     // Fixed length: trim reviews, never the new letters' cards.
     if (settings.practiceLength) seq.length = Math.min(seq.length, Math.max(0, settings.practiceLength - fresh.length * 4));
@@ -664,25 +651,33 @@
     drawQuestion();
   }
 
-  // More questions for an endless (or not yet full-length) session: due letters first, else the weakest,
-  // never the letter just asked.
+  // More questions for an endless (or not yet full-length) session: letters being learned or due, plus a few
+  // random learned ones as spot checks; never the letter just asked. Adds a new letter once the gate opens.
   function extendPractice() {
     const last = quiz.qs[quiz.qs.length - 1].l.id;
-    const room = settings.practiceLength ? settings.practiceLength - quiz.qs.length : 10;
-    const ids = dueIds().filter(id => id !== last);
-    const rest = introduced().filter(id => id !== last && !ids.includes(id)).sort((a, b) => progress[a].s - progress[b].s);
-    const add = shuffle(ids.concat(rest).slice(0, Math.min(10, room)));
-    quiz.qs.push(...add.map(id => ({ l: BY_ID[id] })));
+    const room = settings.practiceLength ? settings.practiceLength - quiz.qs.length : Infinity;
+    const id = room >= 4 ? newIds()[0] : undefined;
+    const size = Math.min(10, id ? room - 3 : room);
+    const ids = dueIds().filter(x => x !== last).slice(0, size);
+    const rest = shuffle(introduced().filter(x => x !== last && !SRS.isDue(progress[x], now())));
+    const add = shuffle(ids.concat(rest.slice(0, Math.min(size - ids.length, ids.length ? 3 : size)))).map(x => ({ l: BY_ID[x] }));
+    if (id) {
+      const l = BY_ID[id];
+      quiz.fresh.push(id);
+      add.unshift({ l, intro: true }, { l, fresh: true });
+      add.splice(5, 0, { l, fresh: true });
+    }
+    quiz.qs.push(...add);
     return add.length > 0;
   }
 
   // Every answer (practice and tests) feeds one per-letter score, used across the app.
-  // Right adds a shrinking amount, wrong removes a share of the score (see gain/loss).
+  // Only an intro card introduces a letter, so a test can never add new ones to the learning set.
   function recordAnswer(q, ok) {
     const id = q.l.id;
     const t = quiz.tries[id] || (quiz.tries[id] = { first: null, requeued: 0 });
     if (t.first === null && !q.fresh) t.first = ok;
-    progress[id] = bump(progress[id], ok);
+    if (progress[id]) progress[id] = SRS.bump(progress[id], ok, now());
     if (!ok && quiz.practice && t.requeued < 2) { t.requeued++; quiz.qs.splice(Math.min(quiz.qs.length, quiz.i + 3), 0, { l: q.l, fresh: true }); }
     saveProgress();
   }
@@ -699,8 +694,8 @@
     main.innerHTML = `
       <div class="page-head">
         <h1>Practice</h1>
-        <p>Short daily sessions. New letters arrive ${settings.newLimit} at a time, only once the previous ones stick.
-        Letters you know come back less and less often; mistakes come back right away. Test answers count too.</p>
+        <p>Short daily sessions. You learn up to ${settings.newLimit} letter${settings.newLimit > 1 ? 's' : ''} at once; the next one arrives when one of them sticks.
+        If you forget an older letter, new ones wait until you have it back.</p>
       </div>
       <div class="tiles">
         ${STAGES.map((s, k) => `<div class="tile tile--${s.key}"><span>${s.label}</span><b>${counts[k]}</b></div>`).join('')}
@@ -708,10 +703,7 @@
       <div class="practice__start">
         ${due || fresh ? `
           <button class="btn btn--primary" data-act="start">Start session ${I.right}</button>
-          <span class="helper">${[due && `${due} to review`, fresh && `${fresh} new letter${fresh > 1 ? 's' : ''}`].filter(Boolean).join(' · ')}</span>`
-        : counts[0] ? `
-          <span>All caught up${when ? ` — next review ${when}` : ''}.</span>
-          <button class="btn btn--tertiary" data-act="force">Learn new letters anyway ${I.add}</button>`
+          <span class="helper">${[due && `${due} to review`, fresh ? `${fresh} new letter${fresh > 1 ? 's' : ''}` : counts[0] && 'new letters wait until these stick'].filter(Boolean).join(' · ')}</span>`
         : `<span>All selected letters are in rotation${when ? ` — next review ${when}` : ''}. Try <a href="#/words">reading words</a>.</span>`}
       </div>
       <div class="section">
@@ -728,9 +720,8 @@
         </div>
         <p class="helper">Which letters take part is set by the letter selection in <a href="#/settings">Settings</a>.</p>
       </div>`;
-    const s = $('[data-act=start]'), f = $('[data-act=force]');
-    if (s) s.onclick = () => startPractice();
-    if (f) f.onclick = () => startPractice(true);
+    const s = $('[data-act=start]');
+    if (s) s.onclick = startPractice;
   }
 
   function drawIntro(q) {
@@ -779,8 +770,8 @@
 
   function startQuiz(mode) {
     if (!modes().includes(mode)) mode = modes()[0];
-    const p = pool();
-    if (!p.length) return emptyPool(MODES[mode].title);
+    const p = introduced().map(id => BY_ID[id]);
+    if (!p.length) return emptyPool(MODES[mode].title, pool().length > 0);
     quiz = {
       mode, i: 0, correct: 0, wrong: 0, misses: {}, mistakes: [], start: Date.now(), tries: {},
       qs: buildQuestions(mode, settings.count, p),
@@ -1171,7 +1162,7 @@
               <button type="button" data-step="1" aria-label="Increase">${I.add}</button>
             </div>
             <div class="presets">${[10, 20, 30, 50].map(v => `<button class="btn btn--ghost btn--sm" data-preset="${v}">${v}</button>`).join('')}</div>
-            <p class="helper">Between 1 and 200. Letters repeat if there are more questions than selected letters.</p>
+            <p class="helper">Between 1 and 200. Only letters you have met in Practice are asked; they repeat if there are more questions than letters.</p>
           </div>
           <div class="field">
             <span class="label">Answer options per question (when picking)</span>
@@ -1187,9 +1178,9 @@
         <h2>Practice</h2>
         <div class="form-row">
           <div class="field">
-            <span class="label">New letters at a time</span>
+            <span class="label">Letters learned at once</span>
             ${switcher('newLimit', NEW_LIMITS.map(n => [n, String(n)]))}
-            <p class="helper">New letters are only added while fewer than this many are still being learned.</p>
+            <p class="helper">A new letter is added only when fewer than this many are still being learned and no older one has been forgotten.</p>
           </div>
           <div class="field">
             <span class="label">Session length (steps)</span>
