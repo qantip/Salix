@@ -7,7 +7,7 @@ Decided 2026-12-27. Do the tasks in order, one per session: they all edit `app.j
 | 1 | Smarter new-letter algorithm (`srs.js`) | done |
 | 2 | Grammar lesson content (`grammar.js`) | done, not reviewed by a native speaker |
 | 3 | Mode names and blind check | done |
-| 4 | Profiles, each with its language | todo |
+| 4 | Profiles, each with its language | done |
 | 5 | Grammar lessons UI | todo |
 
 ## Rules for every task
@@ -69,7 +69,7 @@ Decided 2026-12-27. Do the tasks in order, one per session: they all edit `app.j
 - Lesson page: title, paragraphs, and examples with the Czech meaning and a sound button (`data-say-word`, `data-lang`). Example text uses `fontStyle(glyphFont())`.
 - Tapping an example shows its transliteration using `spell()`, because learners may not know all letters yet.
 - Then the quiz: `q`, with `a` and `x` shuffled as options, immediate feedback, and a "Done" state with the result. Reuse the `.option` styles.
-- Save finished lessons per profile under the key `grammar`: `{ "ru/to-be": true }`. Include this key when a profile is deleted. Quiz answers don't affect letter scores.
+- Save finished lessons per profile under the key `grammar`: `{ "ru/to-be": true }`. Add this key to `PROFILE_KEYS` in `app.js` so it goes away when a profile is deleted. Quiz answers don't affect letter scores.
 
 **Done when:** all 16 lessons open and can be finished, and the finished mark survives a reload.
 

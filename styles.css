@@ -153,6 +153,11 @@ h1, h2, h3 { font-weight: 400; margin: 0; }
   .shell__link:hover { background: transparent; }
 }
 
+/* Active profile: right end of the top bar at every width. */
+.shell__profile { margin-left: auto; min-width: 0; flex-direction: row; gap: 8px; height: auto; padding: 0 16px; font-size: 14px; }
+.shell__profile svg { display: block; flex: none; width: 20px; height: 20px; }
+.shell__profile span { max-width: 180px; overflow: hidden; text-overflow: ellipsis; }
+
 /* ---------- Page ---------- */
 .page { max-width: 1056px; margin: 0 auto; padding: 32px 16px 64px; outline: none; }
 html { -webkit-tap-highlight-color: transparent; }
@@ -512,6 +517,24 @@ kbd { font-family: var(--mono); font-size: 11px; padding: 1px 5px; border: 1px s
 .modal__body p { margin: 0; color: var(--text); }
 .modal__foot { display: grid; grid-template-columns: 1fr 1fr; gap: 1px; }
 .modal__foot .btn { min-height: 64px; align-items: flex-start; padding-top: 16px; min-width: 0; }
+
+/* ---------- Profiles ---------- */
+.profiles { display: grid; gap: 1px; max-width: 480px; }
+.profiles__item {
+  display: flex; align-items: center; gap: 12px; min-height: 64px; padding: 0 16px;
+  background: var(--layer); color: var(--text); border: 0; text-align: left; cursor: pointer;
+}
+.profiles__item:hover { background: var(--layer-hover); }
+.profiles__item:focus-visible { outline: 2px solid var(--focus); outline-offset: -2px; }
+.profiles__item.is-selected { box-shadow: inset 3px 0 0 var(--interactive); }
+.profiles__item b { flex: 1; min-width: 0; font-weight: 600; overflow-wrap: anywhere; }
+.profiles__item .helper { margin: 0; }
+.profiles__item svg { flex: none; width: 20px; height: 20px; fill: currentColor; }
+.text-input {
+  width: 100%; max-width: 480px; height: 40px; padding: 0 16px;
+  background: var(--field); color: var(--text); border: 0; border-bottom: 1px solid var(--border-strong); font-size: 16px;
+}
+.text-input:focus { outline: 2px solid var(--focus); outline-offset: -2px; }
 
 /* ---------- Practice ---------- */
 .switcher__btn { display: inline-flex; align-items: center; text-decoration: none; }

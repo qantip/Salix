@@ -163,8 +163,19 @@
 
   // ---------- Storage ----------
   const KEY = 'azbuka.v1.';
-  const load = (k, def) => { try { const v = localStorage.getItem(KEY + k); return v ? JSON.parse(v) : def; } catch { return def; } };
-  const save = (k, v) => { try { localStorage.setItem(KEY + k, JSON.stringify(v)); } catch { /* storage unavailable */ } };
+  const read = (key, def) => { try { const v = localStorage.getItem(key); return v ? JSON.parse(v) : def; } catch { return def; } };
+  const write = (key, v) => { try { localStorage.setItem(key, JSON.stringify(v)); } catch { /* storage unavailable */ } };
+
+  // Profiles: [{ id, name }]. The first one has id '' and the original un-prefixed keys, so older progress stays with it.
+  // All state is loaded once at boot, so switching profiles reloads the page.
+  const PROFILE_KEYS = ['settings', 'history', 'progress'];
+  const prefixOf = id => (id ? `${KEY}p.${id}.` : KEY);
+  let profiles = read(`${KEY}profiles`, []);
+  if (!Array.isArray(profiles) || !profiles.length) profiles = [{ id: '', name: 'Me' }];
+  const activeId = read(`${KEY}profile`, '');
+  const profile = profiles.find(p => p.id === activeId) || profiles[0];
+  const load = (k, def) => read(prefixOf(profile.id) + k, def);
+  const save = (k, v) => write(prefixOf(profile.id) + k, v);
 
   const FONTS = {
     sans: { label: 'Sans', note: 'IBM Plex Sans', style: 'normal', family: '"IBM Plex Sans", "Helvetica Neue", Arial, sans-serif' },
@@ -181,8 +192,14 @@
     font: 'sans', theme: 'system', learnShuffle: false, revealDelay: 0,
     sharedVoice: 'ru', soundLearn: false, soundQuiz: false, newLimit: 3, practiceLength: 0,
     selected: LETTERS.map(l => l.id),
-    direction: 'both', answerType: 'choice', signStyle: 'apos',
+    direction: 'both', answerType: 'choice', signStyle: 'apos', langs: 'both',
   };
+  const LANGS = [['ru', 'Russian'], ['uk', 'Ukrainian'], ['both', 'Both']];
+  // Settings that follow from the language a profile learns.
+  const langSettings = langs => ({
+    langs, selected: LETTERS.filter(l => langs === 'both' || l.langs.includes(langs)).map(l => l.id),
+    ...(langs === 'both' ? {} : { sharedVoice: langs }),
+  });
   const NEW_LIMITS = [1, 2, 3, 4, 5];
   const PRACTICE_LENGTHS = [0, 10, 20, 30, 50]; // 0 = endless
   const settings = Object.assign({}, DEFAULTS, load('settings', {}));
@@ -193,6 +210,7 @@
   if (!NEW_LIMITS.includes(settings.newLimit)) settings.newLimit = DEFAULTS.newLimit;
   if (!PRACTICE_LENGTHS.includes(settings.practiceLength)) settings.practiceLength = DEFAULTS.practiceLength;
   if (!['cyr', 'lat', 'both'].includes(settings.direction)) settings.direction = DEFAULTS.direction;
+  if (!LANGS.some(([v]) => v === settings.langs)) settings.langs = DEFAULTS.langs;
   // Question directions allowed by the Direction setting.
   const modes = () => (settings.direction === 'both' ? ['cyr', 'lat'] : [settings.direction]);
   let history = load('history', []);
@@ -359,6 +377,7 @@
     'quiz-lat': () => startQuiz('lat'),
     stats: renderStats,
     settings: renderSettings,
+    profiles: renderProfiles,
   };
   let current = 'practice';
   function route() {
@@ -499,8 +518,9 @@
   function renderWords() {
     const none = !introduced().length;
     const all = wordsView.all || none;
-    const pool = allWords().filter(w => (wordsView.lang === 'all' || w.lang === wordsView.lang) && (all || canRead(w)));
-    const key = `${wordsView.lang}|${all}|${pool.length}`;
+    const lang = settings.langs === 'both' ? wordsView.lang : settings.langs;
+    const pool = allWords().filter(w => (lang === 'all' || w.lang === lang) && (all || canRead(w)));
+    const key = `${lang}|${all}|${pool.length}`;
     if (key !== wordsView.key) {
       wordsView.key = key;
       wordsView.order = shuffle(pool.slice());
@@ -518,7 +538,7 @@
         <p>Reading a word is more than knowing its letters: sound it out letter by letter, blend the syllables, then check.</p>
       </div>
       <div class="filters">
-        ${sw('lang', [['all', 'Both'], ['ru', 'Russian'], ['uk', 'Ukrainian']])}
+        ${settings.langs === 'both' ? sw('lang', [['all', 'Both'], ['ru', 'Russian'], ['uk', 'Ukrainian']]) : ''}
         <label class="toggle">
           <input type="checkbox" data-act="all" ${all ? 'checked' : ''} ${none ? 'disabled' : ''}>
           <span class="toggle__track"></span>
@@ -552,10 +572,10 @@
         <ul>
           <li>Go letter by letter, then join them into syllables: <b>ма-ма</b>, <b>мо-ло-ко</b>.</li>
           <li>The mark over a vowel (<b>а́</b>) shows the stressed syllable. Learner books print it, normal texts don't.</li>
-          <li><b>Russian:</b> an unstressed <b>о</b> sounds like <i>a</i> — молоко́ reads <i>malako</i>. Unstressed е and я sound close to <i>i</i>.</li>
-          <li><b>Russian:</b> е reads <i>je</i> at the start of a word or after a vowel, otherwise <i>e</i> and it softens the consonant before it.</li>
+          ${settings.langs !== 'uk' ? `<li><b>Russian:</b> an unstressed <b>о</b> sounds like <i>a</i> — молоко́ reads <i>malako</i>. Unstressed е and я sound close to <i>i</i>.</li>` : ''}
+          ${settings.langs !== 'uk' ? `<li><b>Russian:</b> е reads <i>je</i> at the start of a word or after a vowel, otherwise <i>e</i> and it softens the consonant before it.</li>` : ''}
           <li><b>ь</b> softens the consonant before it, like Czech ň, ď, ť: день ≈ <i>deň</i>.</li>
-          <li><b>Ukrainian:</b> о is always <i>o</i>, и sounds like <i>y</i>, і like <i>i</i>, and г is <i>h</i>.</li>
+          ${settings.langs !== 'ru' ? `<li><b>Ukrainian:</b> о is always <i>o</i>, и sounds like <i>y</i>, і like <i>i</i>, and г is <i>h</i>.</li>` : ''}
         </ul>
       </details>`;
 
@@ -1136,6 +1156,56 @@
     if (lastFocus && document.contains(lastFocus)) lastFocus.focus();
   }
 
+  // ---------- Profiles ----------
+  const cleanName = s => s.trim().slice(0, 30).trim();
+  // The element can be missing for one load while an update replaces the cached page.
+  const showProfile = () => { const el = $('[data-profile-name]'); if (el) el.textContent = profile.name; };
+  function openProfile(id) {
+    write(`${KEY}profile`, id);
+    location.hash = '#/practice';
+    location.reload();
+  }
+
+  function renderProfiles() {
+    let langs = 'both';
+    main.innerHTML = `
+      <div class="page-head"><h1>Profiles</h1><p>Each profile has its own progress, statistics and settings on this device.</p></div>
+      <div class="profiles">
+        ${profiles.map(p => {
+          const l = read(`${prefixOf(p.id)}settings`, {}).langs;
+          return `<button class="profiles__item ${p === profile ? 'is-selected' : ''}" data-profile="${esc(p.id)}" ${p === profile ? 'aria-current="true"' : ''}>
+            <b>${esc(p.name)}</b><span class="helper">${(LANGS.find(([v]) => v === l) || ['', 'Russian and Ukrainian'])[1].replace('Both', 'Russian and Ukrainian')}</span>
+            ${p === profile ? I.check : I.right}
+          </button>`;
+        }).join('')}
+      </div>
+      <form class="section" data-add-profile>
+        <h2>Add profile</h2>
+        <label class="label" for="profile-name">Name</label>
+        <input class="text-input" id="profile-name" maxlength="30" autocomplete="off" required>
+        <span class="label" style="margin-top:24px">Learning</span>
+        <div class="switcher" role="radiogroup" aria-label="Learning">
+          ${LANGS.map(([v, t]) => `<button type="button" class="switcher__btn ${v === langs ? 'is-selected' : ''}" role="radio" aria-checked="${v === langs}" data-value="${v}">${t}</button>`).join('')}
+        </div>
+        <div style="margin-top:24px"><button class="btn btn--primary" type="submit">Add and switch ${I.add}</button></div>
+      </form>`;
+    $$('[data-profile]').forEach(b => (b.onclick = () => openProfile(b.dataset.profile)));
+    const form = $('[data-add-profile]');
+    $$('.switcher__btn', form).forEach(b => (b.onclick = () => {
+      langs = b.dataset.value;
+      $$('.switcher__btn', form).forEach(x => { const on = x === b; x.classList.toggle('is-selected', on); x.setAttribute('aria-checked', on); });
+    }));
+    form.onsubmit = e => {
+      e.preventDefault();
+      const name = cleanName($('#profile-name').value);
+      if (!name) return;
+      const id = Date.now().toString(36);
+      write(`${prefixOf(id)}settings`, langSettings(langs));
+      write(`${KEY}profiles`, profiles.concat({ id, name }));
+      openProfile(id);
+    };
+  }
+
   // ---------- Settings ----------
   const switcher = (key, opts) => `
     <div class="switcher" role="radiogroup" data-setting="${key}">
@@ -1158,6 +1228,25 @@
       <div class="page-head"><h1>Settings</h1><p>Changes are saved automatically in this browser.</p></div>
 
       <section class="section" style="margin-top:0">
+        <h2>Profile</h2>
+        <div class="form-row">
+          <div class="field">
+            <label class="label" for="rename">Name</label>
+            <input class="text-input" id="rename" maxlength="30" autocomplete="off" value="${esc(profile.name)}">
+            <div class="btn-row" style="margin-top:16px">
+              <a class="btn btn--tertiary" href="#/profiles">Switch or add profile</a>
+              <button class="btn btn--danger-tertiary" data-act="delete-profile" ${profiles.length > 1 ? '' : 'disabled'}>Delete profile</button>
+            </div>
+          </div>
+          <div class="field">
+            <span class="label">Learning</span>
+            ${switcher('langs', LANGS)}
+            <p class="helper">Sets the letter selection below to this alphabet and shows words in this language. Progress is kept.</p>
+          </div>
+        </div>
+      </section>
+
+      <section class="section">
         <h2>Questions</h2>
         <div class="form-row">
           <div class="field">
@@ -1299,6 +1388,24 @@
         <p class="helper">${history.length} recorded result${history.length === 1 ? '' : 's'}.</p>
       </section>`;
 
+    const rename = $('#rename');
+    rename.onchange = () => {
+      profile.name = cleanName(rename.value) || profile.name;
+      rename.value = profile.name;
+      write(`${KEY}profiles`, profiles); showProfile();
+    };
+    $('[data-act=delete-profile]').onclick = () => openModal({
+      label: 'Profile', title: `Delete ${esc(profile.name)}?`,
+      body: 'This permanently removes the profile with its progress, statistics and settings. Other profiles are kept.',
+      confirm: 'Delete profile',
+      onConfirm: () => {
+        const rest = profiles.filter(p => p !== profile);
+        PROFILE_KEYS.forEach(k => localStorage.removeItem(prefixOf(profile.id) + k));
+        write(`${KEY}profiles`, rest);
+        openProfile(rest[0].id);
+      },
+    });
+
     const count = $('#count');
     const setCount = v => {
       v = Math.max(1, Math.min(200, Math.round(+v) || DEFAULTS.count));
@@ -1310,6 +1417,12 @@
 
     $$('.switcher').forEach(sw => $$('.switcher__btn', sw).forEach(b => (b.onclick = () => {
       const key = sw.dataset.setting;
+      if (key === 'langs') {
+        if (settings.langs === b.dataset.value) return;
+        Object.assign(settings, langSettings(b.dataset.value));
+        saveSettings(); renderSettings();
+        return $('[data-setting=langs] .is-selected').focus();
+      }
       settings[key] = typeof DEFAULTS[key] === 'number' ? +b.dataset.value : b.dataset.value;
       saveSettings(); applyTheme();
       $$('.switcher__btn', sw).forEach(x => { const on = x === b; x.classList.toggle('is-selected', on); x.setAttribute('aria-checked', on); });
@@ -1411,6 +1524,7 @@
 
   // ---------- Boot ----------
   applyTheme();
+  showProfile();
   if (TTS) {
     loadVoices();
     TTS.addEventListener('voiceschanged', () => {
