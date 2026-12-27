@@ -36,6 +36,7 @@ const GRAMMAR = {
         'The last letter usually tells the gender: a consonant is masculine, -а or -я feminine, -о or -е neuter.',
         'Words ending in -ь are masculine or feminine and must be remembered. Often they match Czech: день (den) is masculine, ночь (noc) feminine.',
         'People follow their real gender: па́па is masculine.',
+        'A few words in -мя are neuter: вре́мя (čas), и́мя (jméno).',
       ],
       examples: [['дом, хлеб', 'dům, chléb (masculine)'], ['вода́, неде́ля', 'voda, týden (feminine)'], ['сло́во, мо́ре', 'slovo, moře (neuter)']],
       quiz: [
@@ -51,6 +52,7 @@ const GRAMMAR = {
         'Masculine and feminine words take -ы, or -и after a soft consonant.',
         'After г, к, х, ж, ч, ш, щ always write -и, never -ы.',
         'Neuter words change -о to -а and -е to -я.',
+        'Some masculine words take a stressed -а́: дом – дома́, го́род – города́, по́езд – поезда́.',
         'Some common words are irregular: друг – друзья́, брат – бра́тья, челове́к – лю́ди.',
       ],
       examples: [['шко́ла – шко́лы', 'škola – školy'], ['кни́га – кни́ги', 'kniha – knihy'], ['сло́во – слова́', 'slovo – slova'], ['мо́ре – моря́', 'moře – moře']],
@@ -167,6 +169,7 @@ const GRAMMAR = {
         'Most masculine and feminine words take -и. After a soft consonant they take -і.',
         'Neuter words change -о to -а and -е to -я.',
         'The vowel і often turns into о or е when an ending is added: кіт – коти́. Czech does the same with ů: dům – domy.',
+        'Some common words are irregular: друг – дру́зі, люди́на – лю́ди.',
       ],
       examples: [['шко́ла – шко́ли', 'škola – školy'], ['ву́лиця – ву́лиці', 'ulice – ulice'], ['кіт – коти́', 'kocour – kocouři'], ['сло́во – слова́', 'slovo – slova']],
       quiz: [

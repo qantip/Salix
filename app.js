@@ -919,7 +919,7 @@
       <div class="quiz">
         <div class="page-head"><h1>${quiz.practice ? 'Session complete' : 'Test complete'}</h1>
           <p>${quiz.practice
-            ? (fresh.length ? `New: <span ${fontStyle(glyphFont())}>${fresh.map(id => BY_ID[id].up + BY_ID[id].lo).join(', ')}</span>. ` : '') + 'Letters you got right on the first try will come back later; misses come back next session.'
+            ? (fresh.length ? `New: <span ${fontStyle(glyphFont())}>${fresh.map(id => BY_ID[id].up + BY_ID[id].lo).join(', ')}</span>. ` : '') + 'Letters you are still learning come back every session; learned ones return after a day or more.'
             : MODES[mode].title}</p></div>
         <div class="result">
           <div>
