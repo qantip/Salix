@@ -75,7 +75,7 @@
   const MODES = {
     cyr: { title: 'Cyrillic → Latin', prompt: 'the matching Latin letter' },
     lat: { title: 'Latin → Cyrillic', prompt: 'the matching Cyrillic letter' },
-    practice: { title: 'Practice' },
+    practice: { title: 'Learn' },
   };
 
   // Practice introduces letters in this order: look-alikes first, then false friends, then new shapes.
@@ -212,6 +212,7 @@
   const $$ = (s, r = document) => Array.from(r.querySelectorAll(s));
   const main = $('#main');
   const shuffle = a => { for (let i = a.length - 1; i > 0; i--) { const j = Math.floor(Math.random() * (i + 1)); [a[i], a[j]] = [a[j], a[i]]; } return a; };
+  const esc = s => String(s).replace(/[&<>"']/g, c => `&#${c.charCodeAt(0)};`);
   const capFirst = s => s.charAt(0).toUpperCase() + s.slice(1);
   const latOf = (l, up) => (up ? capFirst(l.lat) : l.lat);
   const cyrOf = (l, up) => (up ? l.up : l.lo);
@@ -368,7 +369,8 @@
     clearTimeout(learn.timer);
     closeModal();
     $$('.shell__link').forEach(a => {
-      const on = current === a.dataset.route || current.startsWith(`${a.dataset.route}-`);
+      // The blind check (quiz-*) is part of Learn.
+      const on = a.dataset.route === (current.startsWith('quiz-') ? 'practice' : current);
       a.classList.toggle('is-active', on);
       if (on) a.setAttribute('aria-current', 'page'); else a.removeAttribute('aria-current');
     });
@@ -381,8 +383,8 @@
       <div class="page-head"><h1>${title}</h1></div>
       <div class="empty">
         <h2>${notStarted ? 'No letters learned yet' : 'No letters selected'}</h2>
-        <p>${notStarted ? 'Tests only ask letters you have already met in Practice.' : 'Choose which letters to practise in Settings.'}</p>
-        <a class="btn btn--primary" href="#/${notStarted ? 'practice' : 'settings'}">${notStarted ? 'Practice' : 'Open settings'} ${I.right}</a>
+        <p>${notStarted ? 'Checks only ask letters you have already met in Learn.' : 'Choose which letters to learn in Settings.'}</p>
+        <a class="btn btn--primary" href="#/${notStarted ? 'practice' : 'settings'}">${notStarted ? 'Learn' : 'Open settings'} ${I.right}</a>
       </div>`;
   }
 
@@ -391,7 +393,7 @@
 
   function renderLearn() {
     const p = pool();
-    if (!p.length) return emptyPool('Learn');
+    if (!p.length) return emptyPool('Alphabet');
     const key = settings.selected.join() + settings.learnShuffle;
     if (key !== learn.key) {
       learn.key = key;
@@ -420,7 +422,7 @@
     const [shown, answerSide] = settings.direction === 'lat' ? [latSide, cyrSide] : [cyrSide, latSide];
     main.innerHTML = `
       <div class="page-head">
-        <h1>Learn</h1>
+        <h1>Alphabet</h1>
         <p>Each Cyrillic letter next to its Latin equivalent, uppercase and lowercase. Only letters selected in Settings are shown.</p>
       </div>
       <div class="learn__bar">
@@ -520,11 +522,11 @@
         <label class="toggle">
           <input type="checkbox" data-act="all" ${all ? 'checked' : ''} ${none ? 'disabled' : ''}>
           <span class="toggle__track"></span>
-          <span class="toggle__text">Include letters I haven't practised</span>
+          <span class="toggle__text">Include letters I haven't learned yet</span>
         </label>
       </div>
-      ${none ? `<div class="notice">${I.warning}<span>You haven't started <a href="#/practice">Practice</a> yet, so all words are shown. Once you practise, this page only shows words made of letters you know.</span></div>` : ''}
-      ${!w ? `<div class="empty"><h2>No words yet</h2><p>None of the words use only the letters you know. Practise a few more letters and come back.</p><a class="btn btn--primary" href="#/practice">Practice ${I.right}</a></div>` : `
+      ${none ? `<div class="notice">${I.warning}<span>You haven't started <a href="#/practice">Learn</a> yet, so all words are shown. Once you do, this page only shows words made of letters you know.</span></div>` : ''}
+      ${!w ? `<div class="empty"><h2>No words yet</h2><p>None of the words use only the letters you know. Learn a few more letters and come back.</p><a class="btn btn--primary" href="#/practice">Learn ${I.right}</a></div>` : `
       <div class="wcard">
         <div class="wcard__head">
           <span class="tag tag--${w.lang}">${LANG_LABEL[w.lang]}</span>
@@ -684,7 +686,7 @@
 
   function renderPractice() {
     const ids = scope();
-    if (!ids.length) return emptyPool('Practice');
+    if (!ids.length) return emptyPool('Learn');
     const due = dueIds().length, fresh = newIds().length;
     const counts = [0, 0, 0, 0];
     ids.forEach(id => counts[stageOf(progress[id])]++);
@@ -693,7 +695,7 @@
       .format(Math.max(1, Math.round((nextDue - now()) / 36e5)), 'hour') : '';
     main.innerHTML = `
       <div class="page-head">
-        <h1>Practice</h1>
+        <h1>Learn</h1>
         <p>Short daily sessions. You learn up to ${settings.newLimit} letter${settings.newLimit > 1 ? 's' : ''} at once; the next one arrives when one of them sticks.
         If you forget an older letter, new ones wait until you have it back.</p>
       </div>
@@ -705,6 +707,7 @@
           <button class="btn btn--primary" data-act="start">Start session ${I.right}</button>
           <span class="helper">${[due && `${due} to review`, fresh ? `${fresh} new letter${fresh > 1 ? 's' : ''}` : counts[0] && 'new letters wait until these stick'].filter(Boolean).join(' · ')}</span>`
         : `<span>All selected letters are in rotation${when ? ` — next review ${when}` : ''}. Try <a href="#/words">reading words</a>.</span>`}
+        ${introduced().length >= 4 ? '<a class="btn btn--tertiary" href="#/quiz-cyr">Check yourself</a>' : ''}
       </div>
       <div class="section">
         <h2>Your letters</h2>
@@ -753,14 +756,14 @@
     const endless = quiz.practice && !settings.practiceLength;
     return `
       <div class="quiz__top">
-        ${quiz.practice ? '<h1>Practice</h1>' : modes().length === 1 ? `<h1>${MODES[quiz.mode].title}</h1>` : `
+        ${quiz.practice ? '<h1>Learn</h1>' : modes().length === 1 ? `<h1>${MODES[quiz.mode].title}</h1>` : `
           <div class="switcher" role="tablist">
             ${modes().map(m => `<a class="switcher__btn ${quiz.mode === m ? 'is-selected' : ''}" href="#/quiz-${m}">${MODES[m].title}</a>`).join('')}
           </div>`}
-        <div class="score" aria-live="polite">
+        ${quiz.practice ? `<div class="score" aria-live="polite">
           <div class="score__item score__item--ok"><span>Correct</span><b data-score="ok">${quiz.correct}</b></div>
           <div class="score__item score__item--bad"><span>Incorrect</span><b data-score="bad">${quiz.wrong}</b></div>
-        </div>
+        </div>` : ''}
       </div>
       <div class="progress">
         <div class="progress__head"><span>${quiz.practice ? 'Step' : 'Question'} ${quiz.i + 1}${endless ? '' : ` of ${n}`}</span><span>${endless ? '∞' : `${Math.round(quiz.i / n * 100)}%`}</span></div>
@@ -824,8 +827,8 @@
         </div>`}
         <div class="feedback" aria-live="polite"></div>
         <div class="quiz__actions">
-          ${quiz.practice ? '<button class="btn btn--ghost" data-act="end">End session</button>' : `<button class="btn btn--ghost" data-act="restart">Restart test ${I.restart}</button>`}
-          <span class="kbd-hint">${q.typed ? '' : `<kbd>1</kbd>–<kbd>${keyLabel(nOpt - 1)}</kbd> to answer, `}<kbd>Enter</kbd> to continue</span>
+          ${quiz.practice ? '<button class="btn btn--ghost" data-act="end">End session</button>' : `<button class="btn btn--ghost" data-act="restart">Restart check ${I.restart}</button>`}
+          <span class="kbd-hint">${q.typed ? '' : `<kbd>1</kbd>–<kbd>${keyLabel(nOpt - 1)}</kbd> to answer${quiz.practice ? ', ' : ''}`}${quiz.practice ? '<kbd>Enter</kbd> to continue' : ''}</span>
           <button class="btn btn--primary" data-act="next" hidden>${quiz.i + 1 === n ? 'See results' : 'Next question'} ${I.right}</button>
         </div>
       </div>`;
@@ -861,6 +864,12 @@
       quiz.mistakes.push(q.l.id);
     }
     recordAnswer(q, ok);
+    // A check reveals nothing until the results page.
+    if (!quiz.practice) {
+      q.ok = ok;
+      q.given = typeof k === 'string' ? k.trim() : q.options[k].label;
+      return nextQuestion();
+    }
 
     $$('.option').forEach((b, j) => {
       b.disabled = true;
@@ -917,7 +926,7 @@
 
     main.innerHTML = `
       <div class="quiz">
-        <div class="page-head"><h1>${quiz.practice ? 'Session complete' : 'Test complete'}</h1>
+        <div class="page-head"><h1>${quiz.practice ? 'Session complete' : 'Check complete'}</h1>
           <p>${quiz.practice
             ? (fresh.length ? `New: <span ${fontStyle(glyphFont())}>${fresh.map(id => BY_ID[id].up + BY_ID[id].lo).join(', ')}</span>. ` : '') + 'Letters you are still learning come back every session; learned ones return after a day or more.'
             : MODES[mode].title}</p></div>
@@ -933,14 +942,14 @@
             <div><span class="label">Time</span><b>${fmtDur(dur)}</b></div>
           </div>
         </div>
-        ${missed.length ? `
+        ${missed.length ? !quiz.practice ? mistakeTable(quiz.qs.filter(q => q.ok === false)) : `
           <h2 style="font-size:20px;line-height:28px;margin:32px 0 16px">Letters to review</h2>
           <div class="missed">${missed.map(([id, c]) => missedItem(BY_ID[id], c)).join('')}</div>`
         : `<div class="notice" style="border-left-color:var(--success);background:var(--success-bg)">${I.checkFilled.replace('<svg', '<svg style="fill:var(--success)"')} Perfect score — no mistakes.</div>`}
         <div class="btn-row btn-row--spaced" style="margin-top:32px">
           ${mode === 'practice'
-            ? `<button class="btn btn--primary" data-act="back">Back to practice ${I.right}</button><a class="btn btn--tertiary" href="#/words">Read words ${I.right}</a>`
-            : `<button class="btn btn--primary" data-act="again">New test ${I.restart}</button><a class="btn btn--tertiary" href="#/stats">View statistics ${I.right}</a>`}
+            ? `<button class="btn btn--primary" data-act="back">Back to Learn ${I.right}</button><a class="btn btn--tertiary" href="#/words">Read words ${I.right}</a>`
+            : `<button class="btn btn--primary" data-act="again">New check ${I.restart}</button><a class="btn btn--tertiary" href="#/stats">View statistics ${I.right}</a>`}
         </div>
       </div>`;
     quiz = null;
@@ -950,6 +959,21 @@
     if (!again) return;
     again.onclick = () => startQuiz(mode);
     $('[data-act=again]').focus();
+  }
+
+  function mistakeTable(qs) {
+    // The Cyrillic side of a question uses the chosen font; ь and ъ get their names, the bare marks are unreadable.
+    const cell = (text, cyr) => `<td class="mistake" ${cyr ? fontStyle(glyphFont()) : ''}>${esc(text)}${HINTS[text.toLowerCase()] ? ` <span class="helper">${HINTS[text.toLowerCase()]}</span>` : ''}</td>`;
+    return `
+      <h2 style="font-size:20px;line-height:28px;margin:32px 0 16px">Mistakes</h2>
+      <div class="table-wrap">
+        <table class="table table--mistakes">
+          <thead><tr><th>Asked</th><th>Your answer</th><th>Right answer</th></tr></thead>
+          <tbody>${qs.map(q => `
+            <tr>${cell(q.prompt, q.mode === 'cyr')}${cell(q.given, q.mode === 'lat')}${cell(q.mode === 'cyr' ? latOf(q.l, q.up) : cyrOf(q.l, q.up), q.mode === 'lat')}</tr>`).join('')}
+          </tbody>
+        </table>
+      </div>`;
   }
 
   const missedItem = (l, c) => `
@@ -962,13 +986,13 @@
 
   // ---------- Statistics ----------
   function renderStats() {
-    const head = `<div class="page-head"><h1>Statistics</h1><p>Results of your finished tests. Abandoned tests are not recorded.</p></div>`;
+    const head = `<div class="page-head"><h1>Statistics</h1><p>Results of your finished sessions and checks. Abandoned checks are not recorded.</p></div>`;
     if (!history.length) {
       main.innerHTML = `${head}
         <div class="empty">
-          <h2>No tests yet</h2>
-          <p>Finish a test and its result will show up here.</p>
-          <a class="btn btn--primary" href="#/quiz-cyr">Start a test ${I.right}</a>
+          <h2>No results yet</h2>
+          <p>Finish a session or a check and its result will show up here.</p>
+          <a class="btn btn--primary" href="#/practice">Start learning ${I.right}</a>
         </div>`;
       return;
     }
@@ -995,14 +1019,14 @@
 
     main.innerHTML = `${head}
       <div class="tiles">
-        <div class="tile"><span>Tests taken</span><b>${history.length}</b></div>
+        <div class="tile"><span>Sessions</span><b>${history.length}</b></div>
         <div class="tile"><span>Questions answered</span><b>${totQ}</b></div>
         <div class="tile"><span>Overall accuracy</span><b>${Math.round(totC / totQ * 100)}%</b></div>
-        <div class="tile"><span>Last ${last10.length} tests · best</span><b>${recent}% · ${best}%</b></div>
+        <div class="tile"><span>Last ${last10.length} · best</span><b>${recent}% · ${best}%</b></div>
       </div>
       ${letterStats()}
       <div class="section">
-        <h2>Past tests</h2>
+        <h2>Past sessions</h2>
         <div class="table-wrap">
           <table class="table">
             <thead><tr><th>Date</th><th>Mode</th><th class="num">Questions</th><th class="num hide-sm">Correct</th><th class="num hide-sm">Incorrect</th><th>Accuracy</th><th class="num hide-sm">Time</th></tr></thead>
@@ -1048,10 +1072,10 @@
       <div class="section" data-letter-stats>
         <h2>Letters</h2>
         <div class="filters">
-          <div><span class="label">Mode</span>${sw('mode', [['all', 'All'], ['practice', 'Practice'], ['cyr', 'Cyr → Lat'], ['lat', 'Lat → Cyr']])}</div>
+          <div><span class="label">Mode</span>${sw('mode', [['all', 'All'], ['practice', 'Learn'], ['cyr', 'Cyr → Lat'], ['lat', 'Lat → Cyr']])}</div>
           <div><span class="label">Sort by</span>${sw('sort', [['alpha', 'Alphabet'], ['worst', 'Lowest accuracy'], ['shown', 'Most shown']])}</div>
         </div>
-        ${untracked ? `<p class="helper" style="margin-bottom:12px">Some older tests were taken before per-letter tracking was added and are not included here.</p>` : ''}
+        ${untracked ? `<p class="helper" style="margin-bottom:12px">Some older results were recorded before per-letter tracking was added and are not included here.</p>` : ''}
         <div class="table-wrap">
           <table class="table">
             <thead><tr><th>Letter</th><th>Latin</th><th class="hide-sm">Language</th><th class="num">Shown</th><th class="num hide-sm">Correct</th><th>Accuracy</th></tr></thead>
@@ -1062,7 +1086,7 @@
                 <td class="hide-sm">${langTags(r.l)}</td>
                 <td class="num">${r.shown}</td>
                 <td class="num hide-sm">${r.shown ? r.correct : '–'}</td>
-                <td>${r.pct == null ? '<span class="helper">Not tested yet</span>'
+                <td>${r.pct == null ? '<span class="helper">Not asked yet</span>'
                   : `<div class="acc"><div class="acc__track"><div class="acc__bar" style="width:${r.pct}%;background:${pctColor(r.pct)}"></div></div><span class="acc__val">${r.pct}%</span></div>`}</td>
               </tr>`).join('')}
             </tbody>
@@ -1075,7 +1099,7 @@
     openModal({
       label: 'Statistics',
       title: 'Clear all statistics?',
-      body: `This permanently removes ${history.length} recorded test${history.length === 1 ? '' : 's'}. Your settings are kept.`,
+      body: `This permanently removes ${history.length} recorded result${history.length === 1 ? '' : 's'}. Your settings are kept.`,
       confirm: 'Clear statistics',
       onConfirm: () => { history = []; save('history', history); if (current === 'stats') renderStats(); },
     });
@@ -1137,7 +1161,7 @@
         <h2>Questions</h2>
         <div class="form-row">
           <div class="field">
-            <span class="label">Direction in Learn, Practice and Test</span>
+            <span class="label">Direction in Alphabet, Learn and checks</span>
             ${switcher('direction', [['cyr', 'Cyrillic → Latin'], ['lat', 'Latin → Cyrillic'], ['both', 'Both']])}
             <p class="helper">Cyrillic → Latin: you see a Cyrillic letter and answer with its Latin counterpart.</p>
           </div>
@@ -1152,30 +1176,29 @@
       </section>
 
       <section class="section">
-        <h2>Test</h2>
+        <h2>Check yourself</h2>
         <div class="form-row">
           <div class="field">
-            <label class="label" for="count">Questions per test</label>
+            <label class="label" for="count">Questions per check</label>
             <div class="number">
               <input id="count" type="number" min="1" max="200" step="1" value="${settings.count}" inputmode="numeric">
               <button type="button" data-step="-1" aria-label="Decrease">${I.sub}</button>
               <button type="button" data-step="1" aria-label="Increase">${I.add}</button>
             </div>
             <div class="presets">${[10, 20, 30, 50].map(v => `<button class="btn btn--ghost btn--sm" data-preset="${v}">${v}</button>`).join('')}</div>
-            <p class="helper">Between 1 and 200. Only letters you have met in Practice are asked; they repeat if there are more questions than letters.</p>
+            <p class="helper">Between 1 and 200. Only letters you have met in Learn are asked; they repeat if there are more questions than letters.</p>
           </div>
           <div class="field">
             <span class="label">Answer options per question (when picking)</span>
             ${switcher('optionCount', OPTION_COUNTS.map(n => [n, String(n)]))}
-            <span class="label" style="margin-top:24px">Letter case in tests</span>
+            <span class="label" style="margin-top:24px">Letter case in questions</span>
             ${switcher('letterCase', [['upper', 'Uppercase'], ['lower', 'Lowercase'], ['mixed', 'Mixed']])}
-            <div style="margin-top:24px">${toggle('autoNext', 'Continue automatically after a correct answer')}</div>
           </div>
         </div>
       </section>
 
       <section class="section">
-        <h2>Practice</h2>
+        <h2>Learn</h2>
         <div class="form-row">
           <div class="field">
             <span class="label">Letters learned at once</span>
@@ -1186,14 +1209,15 @@
             <span class="label">Session length (steps)</span>
             ${switcher('practiceLength', PRACTICE_LENGTHS.map(n => [n, n ? String(n) : '∞']))}
             <p class="helper">∞ keeps going until you press End session.</p>
+            <div style="margin-top:24px">${toggle('autoNext', 'Continue automatically after a correct answer')}</div>
             <span class="label" style="margin-top:24px">Progress</span>
-            <button class="btn btn--danger-tertiary" data-act="reset-progress" ${Object.keys(progress).length ? '' : 'disabled'}>Reset practice progress</button>
+            <button class="btn btn--danger-tertiary" data-act="reset-progress" ${Object.keys(progress).length ? '' : 'disabled'}>Reset learning progress</button>
           </div>
         </div>
       </section>
 
       <section class="section">
-        <h2>Learn</h2>
+        <h2>Alphabet</h2>
         <div class="field">
           <span class="label">Show the answer after</span>
           ${switcher('revealDelay', REVEAL_DELAYS.map(s => [s, s ? `${s} s` : 'Off']))}
@@ -1237,8 +1261,8 @@
           <div class="field">
             <span class="label">Pronounce letters shared by both languages in</span>
             ${switcher('sharedVoice', [['ru', 'Russian'], ['uk', 'Ukrainian']])}
-            <div style="margin-top:24px">${toggle('soundLearn', 'Play sound automatically in Learn')}</div>
-            <div style="margin-top:16px">${toggle('soundQuiz', 'Play sound automatically after answering in tests')}</div>
+            <div style="margin-top:24px">${toggle('soundLearn', 'Play sound automatically in Alphabet')}</div>
+            <div style="margin-top:16px">${toggle('soundQuiz', 'Play sound automatically after answering in Learn')}</div>
           </div>
           <div class="field">
             <span class="label">Voices found in this browser</span>
@@ -1272,7 +1296,7 @@
       <section class="section">
         <h2>Data</h2>
         <button class="btn btn--danger-tertiary" data-act="clear" ${history.length ? '' : 'disabled'}>Clear statistics</button>
-        <p class="helper">${history.length} recorded test${history.length === 1 ? '' : 's'}.</p>
+        <p class="helper">${history.length} recorded result${history.length === 1 ? '' : 's'}.</p>
       </section>`;
 
     const count = $('#count');
@@ -1317,13 +1341,13 @@
     }));
     $('[data-act=clear]').onclick = () => openModal({
       label: 'Statistics', title: 'Clear all statistics?',
-      body: `This permanently removes ${history.length} recorded test${history.length === 1 ? '' : 's'}. Your settings are kept.`,
+      body: `This permanently removes ${history.length} recorded result${history.length === 1 ? '' : 's'}. Your settings are kept.`,
       confirm: 'Clear statistics',
       onConfirm: () => { history = []; save('history', history); renderSettings(); },
     });
     $('[data-act=reset-progress]').onclick = () => openModal({
-      label: 'Practice', title: 'Reset practice progress?',
-      body: `All ${Object.keys(progress).length} practised letters go back to "Not started". Statistics are kept.`,
+      label: 'Learn', title: 'Reset learning progress?',
+      body: `All ${Object.keys(progress).length} learned letters go back to "Not started". Statistics are kept.`,
       confirm: 'Reset progress',
       onConfirm: () => { progress = {}; saveProgress(); renderSettings(); },
     });
@@ -1354,7 +1378,7 @@
     const n = settings.selected.length;
     $('[data-count]').textContent = `${n} of ${LETTERS.length} selected`;
     $('[data-notice]').innerHTML = n === 0
-      ? `<div class="notice notice--error">${I.errorFilled}<span><b>No letters selected.</b> Pick at least one letter to use Learn and the tests.</span></div>`
+      ? `<div class="notice notice--error">${I.errorFilled}<span><b>No letters selected.</b> Pick at least one letter to use Alphabet, Learn and checks.</span></div>`
       : n < 4
         ? `<div class="notice">${I.warning}<span><b>Fewer than 4 letters selected.</b> Wrong answer options will be taken from the rest of the alphabet.</span></div>`
         : '';
@@ -1380,7 +1404,7 @@
       const q = quiz.qs[quiz.i];
       if (q.done && e.key.toLowerCase() === 's') { e.preventDefault(); speak(q.l); return; }
       const idx = /^[0-9]$/.test(e.key) ? (e.key === '0' ? 9 : +e.key - 1) : -1;
-      if (!q.done && !q.typed && idx >= 0 && idx < q.options.length) { e.preventDefault(); answer(idx); }
+      if (!q.done && !q.typed && !e.repeat && idx >= 0 && idx < q.options.length) { e.preventDefault(); answer(idx); }
       else if (q.done && (e.key === 'Enter' || e.key === ' ')) { e.preventDefault(); nextQuestion(); }
     }
   });
@@ -1396,7 +1420,7 @@
     });
   }
   window.addEventListener('hashchange', route);
-  // Tapping the current tab (e.g. Practice during a session) fires no hashchange, so re-route by hand.
+  // Tapping the current tab (e.g. Learn during a session) fires no hashchange, so re-route by hand.
   $('.shell__nav').addEventListener('click', e => {
     const a = e.target.closest('a');
     if (a && a.getAttribute('href') === location.hash) { e.preventDefault(); route(); }

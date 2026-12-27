@@ -6,7 +6,7 @@ Decided 2026-12-27. Do the tasks in order, one per session: they all edit `app.j
 |---|---|---|
 | 1 | Smarter new-letter algorithm (`srs.js`) | done |
 | 2 | Grammar lesson content (`grammar.js`) | done, not reviewed by a native speaker |
-| 3 | Mode names and blind check | todo |
+| 3 | Mode names and blind check | done |
 | 4 | Profiles, each with its language | todo |
 | 5 | Grammar lessons UI | todo |
 
