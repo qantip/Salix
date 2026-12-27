@@ -168,7 +168,7 @@
 
   // Profiles: [{ id, name }]. The first one has id '' and the original un-prefixed keys, so older progress stays with it.
   // All state is loaded once at boot, so switching profiles reloads the page.
-  const PROFILE_KEYS = ['settings', 'history', 'progress'];
+  const PROFILE_KEYS = ['settings', 'history', 'progress', 'grammar'];
   const prefixOf = id => (id ? `${KEY}p.${id}.` : KEY);
   let profiles = read(`${KEY}profiles`, []);
   if (!Array.isArray(profiles) || !profiles.length) profiles = [{ id: '', name: 'Me' }];
@@ -373,6 +373,7 @@
     practice: renderPractice,
     learn: renderLearn,
     words: renderWords,
+    grammar: renderGrammar,
     'quiz-cyr': () => startQuiz('cyr'),
     'quiz-lat': () => startQuiz('lat'),
     stats: renderStats,
@@ -381,15 +382,15 @@
   };
   let current = 'practice';
   function route() {
-    const r = location.hash.replace(/^#\/?/, '');
+    const r = location.hash.replace(/^#\/?/, '').split('/')[0]; // grammar lessons add /lang/id
     current = ROUTES[r] ? r : 'practice';
     quiz = null;
     clearTimeout(autoTimer);
     clearTimeout(learn.timer);
     closeModal();
     $$('.shell__link').forEach(a => {
-      // The blind check (quiz-*) is part of Learn.
-      const on = a.dataset.route === (current.startsWith('quiz-') ? 'practice' : current);
+      // The blind check (quiz-*) is part of Learn, grammar is part of Words.
+      const on = a.dataset.route === (current.startsWith('quiz-') ? 'practice' : current === 'grammar' ? 'words' : current);
       a.classList.toggle('is-active', on);
       if (on) a.setAttribute('aria-current', 'page'); else a.removeAttribute('aria-current');
     });
@@ -515,6 +516,10 @@
   const wordsView = { lang: 'all', all: false, order: [], i: 0, shown: false, key: '' };
   const canRead = w => w.letters.every(x => !x.id || progress[x.id]);
 
+  const translitOf = letters => letters.map(x => (x.stressed ? `<u>${x.lat}</u>` : x.lat)).join('');
+  const wordsTabs = on => `<div class="switcher wtabs">${[['words', 'Words'], ['grammar', 'Grammar']].map(([r, t]) =>
+    `<a class="switcher__btn ${r === on ? 'is-selected' : ''}" ${r === on ? 'aria-current="page"' : ''} href="#/${r}">${t}</a>`).join('')}</div>`;
+
   function renderWords() {
     const none = !introduced().length;
     const all = wordsView.all || none;
@@ -530,13 +535,14 @@
     const w = wordsView.order[wordsView.i];
     const sw = (k, opts) => `<div class="switcher" data-wview="${k}">${opts.map(([v, t]) =>
       `<button class="switcher__btn ${wordsView[k] === v ? 'is-selected' : ''}" data-value="${v}">${t}</button>`).join('')}</div>`;
-    const translit = w ? w.letters.map(x => (x.stressed ? `<u>${x.lat}</u>` : x.lat)).join('') : '';
+    const translit = w ? translitOf(w.letters) : '';
 
     main.innerHTML = `
       <div class="page-head">
         <h1>Words</h1>
         <p>Reading a word is more than knowing its letters: sound it out letter by letter, blend the syllables, then check.</p>
       </div>
+      ${wordsTabs('words')}
       <div class="filters">
         ${settings.langs === 'both' ? sw('lang', [['all', 'Both'], ['ru', 'Russian'], ['uk', 'Ukrainian']]) : ''}
         <label class="toggle">
@@ -598,6 +604,111 @@
     }
     renderWords();
     $('[data-act=word-next]').focus();
+  }
+
+  // ---------- Grammar (lessons from grammar.js; #/grammar lists them, #/grammar/ru/to-be opens one) ----------
+  const grammarDone = load('grammar', {}); // { 'ru/to-be': true }
+  let grammarLang = settings.langs === 'uk' ? 'uk' : 'ru'; // used when the profile learns both languages
+  const hasCyr = s => /\p{Script=Cyrillic}/u.test(s);
+
+  function renderGrammar() {
+    const [, lang, id] = location.hash.replace(/^#\/?/, '').split('/');
+    const lessons = Object.hasOwn(GRAMMAR, lang || '') ? GRAMMAR[lang] : [];
+    const n = lessons.findIndex(l => l.id === id);
+    if (n < 0) return renderLessonList();
+    grammarLang = lang; // "All lessons" returns to the same language
+    renderLesson(lang, n);
+  }
+
+  function renderLessonList() {
+    const lang = settings.langs === 'both' ? grammarLang : settings.langs;
+    const lessons = GRAMMAR[lang];
+    const isDone = l => grammarDone[`${lang}/${l.id}`];
+    main.innerHTML = `
+      <div class="page-head">
+        <h1>Grammar</h1>
+        <p>Short lessons on how the language differs from Czech, each with a few questions.</p>
+      </div>
+      ${wordsTabs('grammar')}
+      ${settings.langs === 'both' ? `<div class="filters"><div class="switcher" data-glang>${LANGS.slice(0, 2).map(([v, t]) =>
+        `<button class="switcher__btn ${v === lang ? 'is-selected' : ''}" aria-pressed="${v === lang}" data-value="${v}">${t}</button>`).join('')}</div></div>` : ''}
+      <p class="helper" style="margin-bottom:12px">${lessons.filter(isDone).length} of ${lessons.length} finished</p>
+      <div class="profiles">
+        ${lessons.map((l, k) => `<a class="profiles__item" href="#/grammar/${lang}/${l.id}">
+          <span class="counter">${k + 1}</span><b>${l.title}</b>${isDone(l) ? `<span class="helper">Finished</span>${I.check}` : I.right}</a>`).join('')}
+      </div>`;
+    $$('[data-glang] button').forEach(b => (b.onclick = () => {
+      grammarLang = b.dataset.value;
+      renderLessonList();
+      $('[data-glang] .is-selected').focus();
+    }));
+  }
+
+  function renderLesson(lang, n) {
+    const l = GRAMMAR[lang][n], next = GRAMMAR[lang][n + 1];
+    const qs = l.quiz.map(q => ({ ...q, options: shuffle([q.a, ...q.x]) }));
+    let answered = 0, correct = 0;
+    const optText = o => `<span class="option__text" ${hasCyr(o) ? `lang="${lang}" ${fontStyle(glyphFont())}` : ''}>${o}</span>`;
+    main.innerHTML = `
+      <div class="lesson">
+        <a class="btn btn--ghost btn--sm lesson__back" href="#/grammar">All lessons</a>
+        <div class="page-head"><h1>${l.title}</h1><p><span class="tag tag--${lang}">${LANG_LABEL[lang]}</span> Lesson ${n + 1} of ${GRAMMAR[lang].length}</p></div>
+        ${l.text.map(t => `<p>${t}</p>`).join('')}
+        <div class="section">
+          <h2>Examples</h2>
+          <p class="helper">Tap an example to see how it reads.</p>
+          ${l.examples.map(([cyr, cz]) => `
+            <div class="example">
+              <button class="example__text" data-example aria-expanded="false">
+                <span class="example__cyr" lang="${lang}" ${fontStyle(glyphFont())}>${cyr}</span>
+                <span class="wcard__translit" hidden>${translitOf(spell(cyr, lang))}</span>
+                <span class="helper" lang="cs">${cz}</span>
+              </button>
+              ${TTS ? `<button class="icon-btn" data-say-word="${cyr}" data-lang="${lang}" title="Play sound" aria-label="Play sound">${I.sound}</button>` : ''}
+            </div>`).join('')}
+        </div>
+        <div class="section">
+          <h2>Try it</h2>
+          ${qs.map((q, i) => `
+            <div class="lesson__q" data-q="${i}">
+              <p><b>${q.q}</b></p>
+              <div class="options options--text">${q.options.map(o => `<button class="option">${optText(o)}<span class="option__icon"></span></button>`).join('')}</div>
+              <p class="helper" aria-live="polite" data-result></p>
+            </div>`).join('')}
+        </div>
+        <div data-lesson-done aria-live="polite"></div>
+      </div>`;
+
+    $$('[data-example]').forEach(b => (b.onclick = () => {
+      const t = $('.wcard__translit', b);
+      t.hidden = !t.hidden;
+      b.setAttribute('aria-expanded', !t.hidden);
+    }));
+    $$('[data-q]').forEach(box => {
+      const q = qs[+box.dataset.q], btns = $$('.option', box);
+      btns.forEach((b, k) => (b.onclick = () => {
+        const ok = q.options[k] === q.a;
+        btns.forEach((x, j) => {
+          x.disabled = true;
+          const right = q.options[j] === q.a;
+          x.classList.add(right ? 'is-correct' : x === b ? 'is-wrong' : 'is-dim');
+          if (right || x === b) $('.option__icon', x).innerHTML = right ? I.checkFilled : I.errorFilled;
+        });
+        $('[data-result]', box).textContent = ok ? 'Correct' : `Not quite. Right answer: ${q.a}`;
+        if (ok) correct++;
+        if (++answered === qs.length) finish();
+      }));
+    });
+    function finish() {
+      grammarDone[`${lang}/${l.id}`] = true;
+      save('grammar', grammarDone);
+      $('[data-lesson-done]').innerHTML = `
+        <div class="notice notice--ok">${I.checkFilled}<span><b>Lesson finished.</b> ${correct} of ${qs.length} right.</span></div>
+        <div class="btn-row" style="margin-top:16px">
+          ${next ? `<a class="btn btn--primary" href="#/grammar/${lang}/${next.id}">Next lesson ${I.right}</a>` : ''}
+          <a class="btn btn--tertiary" href="#/grammar">All lessons</a>
+        </div>`;
+    }
   }
 
   // ---------- Quiz ----------

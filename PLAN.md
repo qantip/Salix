@@ -8,7 +8,7 @@ Decided 2026-12-27. Do the tasks in order, one per session: they all edit `app.j
 | 2 | Grammar lesson content (`grammar.js`) | done, not reviewed by a native speaker |
 | 3 | Mode names and blind check | done |
 | 4 | Profiles, each with its language | done |
-| 5 | Grammar lessons UI | todo |
+| 5 | Grammar lessons UI | done |
 
 ## Rules for every task
 
