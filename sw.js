@@ -1,5 +1,5 @@
 // Offline support: serve cached files first, refresh the cache in the background.
-const CACHE = 'salix-v9';
+const CACHE = 'salix-v10';
 const SHELL = ['./', 'index.html', 'styles.css', 'srs.js', 'grammar.js', 'app.js', 'manifest.webmanifest', 'icon-192.png', 'icon-512.png'];
 
 self.addEventListener('install', e => e.waitUntil(caches.open(CACHE).then(c => c.addAll(SHELL))));

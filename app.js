@@ -40,7 +40,7 @@
     L('hard', 'Ъ', 'ъ', 'ʺ', 'ru', 'Hard sign — silent. Separates a consonant from a following е, ё, ю, я.'),
     L('y-ru', 'Ы', 'ы', 'y', 'ru', 'Like Czech y, but pronounced further back in the mouth.'),
     L('soft', 'Ь', 'ь', 'ʹ', 'ru uk', 'Soft sign — silent. Softens the preceding consonant (like ď, ť, ň).'),
-    L('e-ru', 'Э', 'э', 'è', 'ru', 'A plain e, as in Czech "eso". Written è to tell it apart from Е.'),
+    L('e-ru', 'Э', 'э', 'e', 'ru', 'A plain e, as in Czech "eso".'),
     L('ju', 'Ю', 'ю', 'ju', 'ru uk'),
     L('ja', 'Я', 'я', 'ja', 'ru uk', 'Looks like a mirrored Latin R.'),
   ];
@@ -65,12 +65,12 @@
   const SIGN_STYLES = { apos: { 'ʹ': "'", 'ʺ': '"' }, word: { 'ʹ': 'soft', 'ʺ': 'hard' } };
   const normInput = s => s.trim().normalize('NFC').toLowerCase()
     .replace(/[’‘`´]/g, "'").replace(/[“”„]/g, '"').replace("''", '"');
-  // Typed answer check: Latin is matched case-insensitively against every valid reading; é is accepted for è.
+  // Typed answer check: Latin is matched case-insensitively against every valid reading.
   function typedOk(q, raw) {
     const s = normInput(raw);
     if (q.mode === 'lat') return q.valid.has(s.toUpperCase());
     const signs = SIGN_STYLES[settings.signStyle] || SIGN_STYLES.apos;
-    return [...q.valid].some(v => s === v || s === signs[v] || (v === 'è' && s === 'é'));
+    return [...q.valid].some(v => s === v || s === signs[v]);
   }
   const MODES = {
     cyr: { title: 'Cyrillic → Latin', prompt: 'the matching Latin letter' },
@@ -132,7 +132,7 @@
       let lat = id ? BY_ID[id].lat : ch;
       // Russian е reads "je" at the start of a word and after a vowel or a hard/soft sign.
       const prev = out[out.length - 1];
-      if (id === 'e' && lang === 'ru' && (!prev || !prev.id || /^[aeiouyèʹʺ]|^j[aou]/i.test(prev.lat))) lat = 'je';
+      if (id === 'e' && lang === 'ru' && (!prev || !prev.id || /^[aeiouyʹʺ]|^j[aou]/i.test(prev.lat))) lat = 'je';
       if (id && ch !== ch.toLowerCase()) lat = capFirst(lat);
       out.push({ ch, id, lat, stressed: false });
     }
@@ -946,7 +946,7 @@
           <button class="btn btn--primary" type="submit">Check</button>
         </form>
         <p class="helper typein__help">${q.mode === 'lat' ? 'Type in Cyrillic (needs a Russian or Ukrainian keyboard).'
-          : `Soft sign ь = <b>${signs['ʹ']}</b>, hard sign ъ = <b>${signs['ʺ']}</b>. Use Czech letters ž č š, and è (or é) for э.`}</p>` : `
+          : `Soft sign ь = <b>${signs['ʹ']}</b>, hard sign ъ = <b>${signs['ʺ']}</b>. Use Czech letters ž č š.`}</p>` : `
         <div class="options options--${nOpt}">
           ${q.options.map((o, k) => `
             <button class="option" data-k="${k}">
